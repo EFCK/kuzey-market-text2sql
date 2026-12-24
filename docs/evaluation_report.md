@@ -85,13 +85,16 @@ Kör sonuç seçimi değiştirmez. Raporda ayrı yazılır.
 
 - **Set küçüktür.** Kör sette 10 soru vardır. Orada 1 soru 10 puandır.
 - **Set bu modeller için kolaydır.** Düzenlerin çoğu bütün soruları bildi. Bu yüzden ölçüm, hangi düzenin daha iyi olduğunu göstermez.
-- **Teslim edilen düzenin üstünlüğü ölçülmedi.** Tek Opus ajanı aynı doğruluğu biraz daha ucuza verdi. 3 Sonnet ajanı bir tercihtir (Bölüm 4.2).
+- **Teslim edilen düzenin üstünlüğü ölçülmedi.** Tek Sonnet ve tek Opus aynı doğruluğu daha ucuza verdi. 3 Sonnet ajanı bir tercihtir (Bölüm 4.2).
 - **Açık sonuç iyimserdir.** Prompt'u S28'e bakarak düzelttim ve aynı soruyla yeniden ölçtüm.
 - **Soruları aynı proje yazdı.** Gerçek kullanıcılar başka sözcüklerle ve başka konularda sorabilir.
 - **Referans SQL'ler aynı view'ları kullanır.** Bir view yanlışsa referans da yanlış olur ve ölçüm bunu görmez. V1-V6 cevapları ve view testleri bu riski azaltır.
 - **Fazla sütun kabul edilir.** Gereksiz bilgi veren bir cevap da doğru sayılır.
 - **Yazılması gereken bilgi sözcükle aranır, anlamla değil.** Doğru sözcüğü yanlış anlamda kullanan bir cevap geçebilir. Doğru bilgiyi başka sözcükle yazan bir cevap kalabilir.
 - **S03 ve S07 geliştirme veritabanında ayırt edici değildir.** S03'te silinmiş hesapları saymak, S07'de Türkiye saatini unutmak orada aynı sonucu verir. Doğru ile yanlışı yalnızca ikinci veritabanı ayırır.
+- **S16 ikinci veritabanında zayıf bir sorudur.** "Geçen ay" orada Kasım 2026'dır, veri ise 2025'te biter. Beklenen cevap 0'dır. Verinin dışındaki yanlış bir ay da 0 verir ve doğru sayılır. Bu soruyu yalnızca geliştirme veritabanı ölçer (Aralık 2025).
+- **S13 ve S20'de iade tarihi yorumu ölçülmez.** Sipariş tarihi ve iade tarihi iki veritabanında da aynı tutarı verir. Bu iki soruda varsayımın yazılması da istenmez. Aynı yorumu S21 ve S31 ölçer.
+- **Bazı soru türleri sette yoktur:** iade adedi ("Kaç iade yapıldı?"), en çok ciro getiren müşteriler, bir şehrin dışındaki müşteriler, var olmayan kupon ya da şehir, adıyla aranan müşteri, evet/hayır soruları ve kargo ücreti.
 - **S28 kör setten açık sete geçti.** Prompt'a eklenen iade adedi kuralı bu sorunun konusuna dokunuyordu.
 - **Prompt, sorular yazıldıktan sonra da değişti.** Eklenen genel kurallar sipariş sayısı, iptal tarihi ve iade adedi hakkındadır. Bazı açık sorular bu konuları sorar.
 - **Bir yapay zekâ ajanı bazı beklenen sözcükleri gördü.** Prompt'u yazan ajanlardan biri, kendi prompt işi bittikten sonra S01, S06, S21, S27, S28 ve S31 için beklenen sözcükleri gördü. S28 o sırada kör setteydi.
@@ -122,8 +125,9 @@ Aşağıdaki sayılar, prompt düzeltildikten sonraki ölçümdendir. İlk ölç
 
 - **Kuralın sonucu:** tek Sonnet ajanı A4. En ucuz düzendir ve hiçbir düzen ondan 2 soru fazla doğru yapmadı.
 - **Teslim edilen düzen:** A4+A5+A6. Burada kuraldan bilerek ayrıldım ve bu kararı sonuçları gördükten sonra verdim.
-- **Neden:** Bu bir tercihtir, ölçümün sonucu değildir. Denenen verilerde tek Opus ajanı (A1) ile 3 Sonnet ajanı aynı doğruluğu verdi ve tek Opus biraz daha ucuzdu. 3 Sonnet'i yine de kullanıyorum: for the love of the game.
-- **Bedeli:** Soru başına 0,0119 dolar. Tek Opus 0,0110 dolar, tek Sonnet (A4) 0,0057 dolar tuttu.
+- **Teknik neden:** Tek ajanın rastgele bir hatasını diğer ikisi düzeltebilir.
+- **Kişisel neden:** for the love of the game. Bu bir tercihtir, ölçümün sonucu değildir. Denenen verilerde tek Sonnet (A4), tek Opus (A1) ve 3 Sonnet aynı doğruluğu verdi.
+- **Bedeli:** Soru başına 0,0119 dolar. Tek Opus 0,0110 dolar, tek Sonnet (A4) 0,0057 dolar tuttu. Yani teslim edilen düzen, kuralın seçtiği düzenin yaklaşık iki katıdır.
 - **Gözlem:** A5 tek başına S41'i kaçırdı, oylama aynı soruyu doğru cevapladı. Bu yalnızca bir örnektir, oylamanın daha doğru olduğunu kanıtlamaz.
 
 ### 4.3 Kontrolcü her soruda çalışırsa
@@ -145,7 +149,9 @@ Kontrolcü, teslim edilen düzende 48 sorunun 4'ünde çalıştı. Dördünün d
 
 ### 4.6 İkinci veritabanı
 
-Bu ölçüm teslim edilen programın kendisiyle (`ask.py --batch`) yapıldı.
+Bu ölçüm teslim edilen programın kendisiyle (`ask.py --batch`) yapıldı. Tek ajanlar `--mode single` ile çalıştı. A4 için `config.py` içindeki `SINGLE_AGENT` değeri geçici olarak `A4` yapıldı.
+
+Cevaplar `eval/records/second_*.json`, süre ve maliyet kayıtları `eval/records/second_*_usage.jsonl` dosyalarındadır.
 
 | Düzen | Doğru | Açık | Kör | Soru başına $ |
 |---|---|---|---|---|
@@ -170,7 +176,7 @@ Son ölçümde ortak yanlış yoktur. İlk ölçümde altı ajan da S28'de aynı
 | Soru başına ortalama süre | yaklaşık 3,7 saniye |
 | En uzun soru | yaklaşık 12 saniye |
 
-Süreler kayıttan hesaplandı: ilk iki ajan aynı anda çalışır, üçüncü ajan ve kontrolcü onlardan sonra gelir. Bütün denemeler toplam 7,31 dolar tuttu.
+Süreler kayıttan hesaplandı: ilk iki ajan aynı anda çalışır, üçüncü ajan ve kontrolcü onlardan sonra gelir. Bütün denemeler toplam 7,31 dolar tuttu. Bu toplam, repoda olmayan ilk denemeleri de içerir.
 
 ## 5. Hata analizi
 
@@ -192,4 +198,12 @@ Süreler kayıttan hesaplandı: ilk iki ajan aynı anda çalışır, üçüncü 
 
 ## 7. Ölçümü tekrarlama
 
-Komutlar [README](../README.md#testler-ve-ölçüm) dosyasındadır. Puanlama ücretsizdir, kayıt ücretlidir. Prompt değişirse eski kayıtlar kullanılamaz ve kayıt yeniden ücretlidir.
+Geliştirme veritabanının komutları [README](../README.md#testler-ve-ölçüm) dosyasındadır. İkinci veritabanı ücretsiz olarak yeniden puanlanabilir:
+
+```bash
+python eval/make_second_db.py --source CaseStudy/ecommerce_dev.db --out ../ikinci.db
+python eval/score.py --db ../ikinci.db --questions eval/questions.json --results eval/records/second_vote.json --today 2026-12-25
+```
+
+Ölçümden sonra kodda üç koruma değişti: süre sınırı, ad ile alan adının birlikte okunması ve reddedilen anahtar. Prompt değişmedi. Kayıtlı cevapları yeni kodla yeniden puanladım, bütün sonuçlar aynı kaldı.
+ Puanlama ücretsizdir, kayıt ücretlidir. Prompt değişirse eski kayıtlar kullanılamaz ve kayıt yeniden ücretlidir.

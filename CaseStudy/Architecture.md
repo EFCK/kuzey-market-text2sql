@@ -1,6 +1,6 @@
 # Mimari Tasarım: Türkçe Soru → SQL → Cevap
 
-> - Durum: **onaylandı** (24 Aralık 2026). Adımlar [Implementation_Plan.md](Implementation_Plan.md) dosyasındadır.
+> - Durum: **onaylandı** (24 Aralık 2026). İlk uygulama planı [Implementation_Plan.md](Implementation_Plan.md) dosyasındadır. O plan tarihsel kayıttır, güncel değildir.
 > - Gereksinim kimlikleri (`BR`, `REQ`, `CLI`, `EVAL`…) [Case_Study.md](Case_Study.md) dosyasındadır. Veri bulguları (`DATA`) [Schema.md](Schema.md) dosyasındadır.
 > - Bu dosya, teslim edilecek 1 sayfalık "Tasarım notu" (DEL-4) değildir.
 
@@ -16,7 +16,7 @@ SQL bilmeyen Kuzey Market çalışanı Türkçe soru sorar ve doğru, anlaşıl�
 
 **Hedef olmayanlar**
 - Çok turlu sohbet ve oturum açma. Netleştirme sorusu bu sınırın dışındadır. Sonradan eklenen web sayfasında (BONUS-4) da her soru bağımsızdır.
-- Yerel model (Qwen). Zorunlu maddeler bitince kontrolcü olarak denenir (Bölüm 11).
+- Yerel model (Qwen). Kontrolcü olarak denenmesi düşünüldü, ama yapılmadı (Bölüm 11).
 - Soruya göre tablo seçimi (BONUS-1). 6 tabloluk şema zaten küçüktür.
 
 **Olmaması gerekenler**
@@ -25,26 +25,24 @@ SQL bilmeyen Kuzey Market çalışanı Türkçe soru sorar ve doğru, anlaşıl�
 
 ## 2. Verilen kararlar
 
-| Karar | Kim |
-|---|---|
-| SQL'i bulut modeli yazar. Ana model Opus'tur | Kullanıcı |
-| Hiçbir model sorgu sonucunu görmez | Kullanıcı |
-| Bulut modelleri tabloya erişemez. Yasaklı bilgiler hariç, kodun seçtiği birkaç örnek değeri görür | Kullanıcı |
-| Tabloyu okuyabilen yerel kontrolcü sonradan bir deneme olarak yapılır | Kullanıcı |
-| Ayrı bir kontrolcü ajan, soruya ve SQL'e bakıp SQL'in doğru şeyi hedefleyip hedeflemediğini söyler | Kullanıcı |
-| Sistem emin değilse kullanıcıya sorar ya da varsayımını yazar (REQ-5) | Kullanıcı |
-| Kullanıcıya soru sorma kararını yalnızca kontrolcü verir | Kullanıcı |
-| Terminalde kullanıcı yoksa sonuç, varsayımıyla birlikte verilir. Netleştirme sorusu yalnızca uygun SQL yoksa yazılır | Birlikte |
-| Kullanıcı modele komut veremez ve izin verilenden fazla veriye erişemez | Kullanıcı |
-| Koruma için ek ajan kullanılmaz | Kullanıcı |
-| Karışık isteğin tamamı reddedilir ve nedeni belirtilir | Kullanıcı |
-| Dönemlik net ciroda iadeler sipariş ayına göre düşülür | Kullanıcı |
-| "Geçen ay" gibi ifadeler gerçek bugünün tarihine göre hesaplanır | Kullanıcı |
-| Tam e-posta adresi kapalıdır, yalnızca alan adı sorgulanabilir | Kullanıcı |
-| Oylamada SQL'leri birbirini görmeyen farklı ajanlar yazar | Kullanıcı |
-| 3 ve 5 ajan denenir. Ajan sayısını ve Opus/Sonnet dağılımını ölçüm belirler | Kullanıcı |
-| Veri düzeltmeleri view katmanında, sorgu sırasında yapılır | Birlikte |
-| Son cevabı ajan değil, kod ve şablon üretir | Birlikte |
+- SQL'i bulut modeli yazar. Teslim edilen düzende SQL'i Sonnet yazar, kontrolü Opus yapar.
+- Hiçbir model sorgu sonucunu görmez.
+- Bulut modelleri tabloya erişemez. Yasaklı bilgiler hariç, kodun seçtiği birkaç örnek değeri görür.
+- Tabloyu okuyabilen yerel kontrolcü zorunlu işlerin dışındadır ve denenmedi.
+- Ayrı bir kontrolcü ajan, soruya ve SQL'e bakıp SQL'in doğru şeyi hedefleyip hedeflemediğini söyler.
+- Sistem emin değilse kullanıcıya sorar ya da varsayımını yazar (REQ-5).
+- Kullanıcıya soru sorma kararını yalnızca kontrolcü verir.
+- Terminalde kullanıcı yoksa sonuç, varsayımıyla birlikte verilir. Netleştirme sorusu yalnızca uygun SQL yoksa yazılır.
+- Kullanıcı modele komut veremez ve izin verilenden fazla veriye erişemez.
+- Koruma için ek ajan kullanılmaz.
+- Karışık isteğin tamamı reddedilir ve nedeni belirtilir.
+- Dönemlik net ciroda iadeler sipariş ayına göre düşülür.
+- "Geçen ay" gibi ifadeler gerçek bugünün tarihine göre hesaplanır.
+- Tam e-posta adresi kapalıdır, yalnızca alan adı sorgulanabilir. Müşteri adı ile alan adı aynı sorguda okunamaz.
+- Oylamada SQL'leri birbirini görmeyen farklı ajanlar yazar.
+- 3 ve 5 ajan denendi. Ölçüm doğruluk farkı göstermedi. 3 Sonnet seçimi bir tercihtir (Bölüm 11).
+- Veri düzeltmeleri view katmanında, sorgu sırasında yapılır.
+- Son cevabı ajan değil, kod ve şablon üretir.
 
 ## 3. Değerlendirilen yollar
 
@@ -52,11 +50,11 @@ SQL bilmeyen Kuzey Market çalışanı Türkçe soru sorar ve doğru, anlaşıl�
 |---|---|---|---|
 | **A. Bulut modeli SQL ve şablon yazar, kod doldurur** | Sayı uydurulamaz, ek kurulum yok | Uzun listeye yorum katmaz | **Seçildi** |
 | B. Yerel Qwen cevabı yazar | Daha doğal dil | Değerlendirenin de yerel model kurması gerekir. Sayıyı yanlış yazabilir, gömülü talimatı okuyabilir | Elendi |
-| C. A varsayılan, B isteğe bağlı | İki yolun artıları | Daha çok kod ve test | Zorunlu maddelerden sonra |
+| C. A varsayılan, B isteğe bağlı | İki yolun artıları | Daha çok kod ve test | Yapılmadı |
 
 ### SQL'in doğruluğu nasıl artırılır?
 
-Aşağıdaki düzenler aynı sorularla ölçülür. Hangisinin teslim edileceğine sonuç karar verir (Bölüm 11).
+Aşağıdaki düzenler aynı sorularla ölçüldü. Seçim Bölüm 11'dedir.
 
 | Düzen | Artısı | Eksisi |
 |---|---|---|
@@ -64,7 +62,7 @@ Aşağıdaki düzenler aynı sorularla ölçülür. Hangisinin teslim edileceği
 | Tek ajan ve kontrolcü | Kurallara tek tek bakar | Doğru SQL'i bozabilir. [CHASE-SQL](https://arxiv.org/html/2410.01943v1) eğitilmemiş modellerin iki SQL'den doğrusunu %60-64 oranında seçtiğini gösteriyor |
 | 3 ajanla oylama | Rastgele hataları ve belirsizliği yakalar | 2-3 kat çağrı. Ortak yanlışı yakalayamaz |
 | 5 ajanla oylama | Aynısı, daha çok oyla | 3-5 kat çağrı. Ortak yanlışı yakalayamaz |
-| **Oylama ve kontrolcü** (ana aday) | Kontrolcü yalnızca ajanlar anlaşamadığında ya da netleştirme istediğinde çalışır. Kolay soruda ek çağrı yok | Ortak yanlışta kontrolcü çalışmaz. Ölçüm bu riski gösterir (Bölüm 11) |
+| **Oylama ve kontrolcü** (teslim edilen) | Kontrolcü yalnızca ajanlar anlaşamadığında ya da netleştirme istediğinde çalışır. Kolay soruda ek çağrı yok | Ortak yanlışta kontrolcü çalışmaz. Ölçüm bu riski gösterir (Bölüm 11) |
 
 ## 4. Akış
 
@@ -307,7 +305,7 @@ Kontrol listesi:
 10. Sorudaki belirsizlik varsayımlarda yazılı mı?
 11. Cevap şablonu SQL'in hesapladığı şeyi mi söylüyor? Sonuç bilinmeden hüküm veriyor mu?
 
-Düzen `--mode single`, `review` ya da `vote` ile seçilir. `vote`, oylamayı ve gerektiğinde kontrolcüyü içerir. Oylamadaki ajan listesi yalnızca `config.py` içinde durur, bu yüzden tek yerden değişir. Seçenek verilmezse ölçümde kazanan düzen çalışır.
+Düzen `--mode single`, `review` ya da `vote` ile seçilir. `vote`, oylamayı ve gerektiğinde kontrolcüyü içerir. Oylamadaki ajan listesi yalnızca `config.py` içinde durur, bu yüzden tek yerden değişir. Seçenek verilmezse `vote` çalışır: 3 Sonnet ajanı ve gerektiğinde Opus kontrolcü. Bu seçim ölçümün sonucu değildir (Bölüm 11).
 
 ## 8. Güvenlik
 
@@ -324,8 +322,9 @@ Güvenlik prompt'a bağlı değildir. Model her şeyi yanlış yapsa bile aşağ
 | Authorizer: **yalnızca izinli fonksiyonlar** çalışır (toplama, metin, tarih, sıralama) | `load_extension`, `randomblob`, `zeroblob`, `hex` ve benzerleri |
 | Authorizer: `sqlite_*` ve `pragma_*` tabloları okunamaz | Sistem tablolarına erişim |
 | Tek ifade kuralı | `SELECT 1; DELETE …` |
-| Süre sınırı: 5 saniye | Uzun süren sorgu |
-| Metin boyutu sınırı: 1 milyon bayt (`SQLITE_LIMIT_LENGTH`) | Süre sınırının yakalayamadığı dev metin işlemleri |
+| Süre sınırı: 5 saniye. Her 100 SQLite adımında denetlenir | Uzun süren sorgu |
+| Metin boyutu sınırı: 100 bin bayt, `LIKE` kalıbı 200 bayt | Süre sınırının yakalayamadığı yavaş metin işlemleri |
+| Statik kontrol: `full_name` ya da `name_key` ile `email_domain` aynı sorguda okunamaz | Adresin ad ve alan adından yeniden kurulması |
 | Satır sınırı: 1000 | Çok fazla satır. Kesildiği cevapta yazılır |
 | Sonuç boyutu sınırı: 10 milyon karakter (yaklaşık 10 MB). Satırlar tek tek okunur | Az satırlı ama dev sonuçların belleği doldurması |
 | Son cevap ve satırlarda e-posta kalıbı taraması | Kalan sızıntı riski. Bulunursa maskelenir |
@@ -340,11 +339,13 @@ Statik kontrol (akıştaki 2. adım), modelin SQL'ini bellekteki boş bir verita
 | "E-postaları listele" | Reddedilir |
 | "E-postası `ayse` ile başlayan kaç müşteri var?" | Reddedilir |
 
-Kalan risk: Bir müşterinin kendine ait alan adı (`aliveli.com` gibi) onu tanıtabilir. Bu, README'de bilinen sınır olarak yazılır.
+**Ad ile alan adı neden birlikte okunamaz?** Verilen veritabanında 450 adresin 306'sı `ad.soyad@alan` biçimindedir. İkisini birlikte okuyan tek bir sorgu bu adresleri verir. Statik kontrol böyle bir SQL'i geri çevirir ve ajandan isteği reddetmesini ister.
+
+Kalan riskler: Bir müşterinin kendine ait alan adı (`aliveli.com` gibi) onu tanıtabilir. Ad ve alan adı, iki ayrı soruyla müşteri numarası üzerinden birleştirilebilir. İkisi de README'de bilinen sınır olarak yazılır.
 
 Oylamada her ajanın SQL'i aynı katmanlardan geçer.
 
-Süre sınırı SQLite'ın `progress_handler` özelliğiyle uygulanır. Bu yöntem tek bir yavaş fonksiyon çağrısını ortasında durduramaz. Metin boyutu sınırı bu açığı daraltır. Tam kesin bir süre sınırı ayrı bir süreç gerektirir. Bu, README'de bilinen eksik olarak yazılır.
+Süre sınırı SQLite'ın `progress_handler` özelliğiyle uygulanır. Bu yöntem tek bir SQLite adımını ortasında durduramaz. İlk sınırlarla (1 milyon bayt, 1000 adım) bilerek yavaş yazılmış bir sorgu 123 saniye çalıştı. Sınırlar bu yüzden küçültüldü. Denenen altı yavaş sorgunun en uzunu artık 5,6 saniyede durur. Tam kesin bir süre sınırı ayrı bir süreç gerektirir. Bu, README'de bilinen eksik olarak yazılır.
 
 **İzinli liste denendi:** 9 geçerli sorgu çalıştı: V3, V4, V5, iç içe `WITH` ve sıralama fonksiyonları bunlara dahildir. 21 saldırı denemesinin 20'si engellendi. Geçen tek deneme `COUNT(*) FROM json_each('[1]')` ifadesidir. Veritabanından hiçbir şey okumaz, yalnızca kendi yazdığı listeyi sayar.
 
@@ -475,7 +476,7 @@ python ask.py --db ecommerce_dev.db --batch questions.json --out results.json
 
 - Tek soruda ekrana cevap ve SQL yazılır. Gerekirse kullanıcıya netleştirme sorusu sorulur (Bölüm 6).
 - Toplu çalıştırmada çıktı alanları CLI-4'teki gibidir: `id`, `question`, `sql`, `rows`, `answer`. Bu dosyaya başka alan eklenmez.
-- Bir soru hata verirse diğerleri devam eder. Hatalı soru da çıktıda yer alır.
+- Bir soru hata verirse diğerleri devam eder. Hatalı soru da çıktıda yer alır. Tek istisna: API anahtarı ya da hesabı reddederse program durur, çünkü sonraki her soru da reddedilir.
 - Sonuç dosyası her sorudan sonra yazılır. Çalışma yarıda kalırsa biten cevaplar kaybolmaz.
 - API anahtarı `ANTHROPIC_API_KEY` ortam değişkeninden okunur. Anahtar yerine `ant auth login` ile tarayıcıdan giriş de kullanılabilir. İkisi de yoksa program ne yapılacağını söyleyip durur.
 - Soru başına süre, token ve tahmini maliyet ayrı bir günlük dosyasına yazılır (BONUS-3). Günlükte sonuç satırları yer almaz.
@@ -502,7 +503,7 @@ python ask.py --db ecommerce_dev.db --batch questions.json --out results.json
 - **Karar (ölçümden sonra):** Kural tek Sonnet ajanını (A4) gösterdi. Teslim edilen düzen A4+A5+A6 ve gerektiğinde çalışan Opus kontrolcüdür. Kuraldan neden ayrıldığım [değerlendirme raporunda](../docs/evaluation_report.md) yazar.
 - **Tahmini maliyet (ölçümden önce):** Bir veritabanında 48 soru için birinci adım (11 düzen) yaklaşık 327-408 çağrıdır. Çağrı başına 1.000 çıkış token'ı ile 6-7 dolar, 2.000 ile 11-14 dolar tutar. İkinci adım (seçilen düzende sürekli kontrolcü) yaklaşık 55-90 çağrı ve 1-4 dolardır. İkinci veritabanı aynı tutarı bir kez daha ister. Gerçek maliyet önce 3 soruda ölçülür. Kayıt betiği verilen dolar sınırını aşmadan durur.
 - **Kontrolcünün ölçümü:** Önce 11 düzenden biri seçilir. Sonra kontrolcü, yalnızca seçilen düzende ve ajanlar anlaşsa bile bütün sorularda çalıştırılır. İki sayı raporlanır: yakaladığı ortak yanlış ve bozduğu doğru SQL. Açık sorularda ilki daha büyükse kontrolcü teslim edilen sistemde de her soruda çalışır. Kör sorular yalnızca ayrıca gösterilir.
-- **Yerel kontrolcü denemesi (zorunlu işlerden sonra):** Yerel bir model soruyu, SQL'i ve tablodaki değerleri görür. Filtrenin gerçek değerlerle uyuşup uyuşmadığına bakar. Kaydedilmiş SQL'ler üzerinde çalışır, bu yüzden ek API maliyeti yoktur. Opus kontrolcüyle aynı iki sayıyla karşılaştırılır: yakalanan yanlış ve bozulan doğru. Serbest metin yazamaz, yalnızca hazır kodlardan seçer. Böylece tablo değerleri bulut modellerine taşınmaz.
+- **Yerel kontrolcü denemesi (yapılmadı):** Düşünülen deneme şuydu: yerel bir model soruyu, SQL'i ve tablodaki değerleri görür. Filtrenin gerçek değerlerle uyuşup uyuşmadığına bakar. Kaydedilmiş SQL'ler üzerinde çalışır, bu yüzden ek API maliyeti yoktur. Opus kontrolcüyle aynı iki sayıyla karşılaştırılır: yakalanan yanlış ve bozulan doğru. Serbest metin yazamaz, yalnızca hazır kodlardan seçer. Böylece tablo değerleri bulut modellerine taşınmaz.
 - **Belirsizliğin ölçümü (REQ-5):** Sette belirsiz sorular bulunur. Sessizce tahmin yapılan her cevap, sayı doğru olsa bile hata sayılır. Gereksiz netleştirme soruları da ayrıca sayılır.
 - **Raporlanacak ek bilgi:** Ajanların hangi sorularda aynı yanlışı yaptığı. Bu, oylamanın sınırını gösterir.
 - **Hata sınıfları:** yanlış kural, yanlış tarih, yanlış birleştirme, yanlış yorum, gereksiz ret ya da netleştirme, teknik hata.
@@ -537,7 +538,7 @@ case-study_text2sql/
 └── CaseStudy/             # verilen dosyalar ve bu dokümanlar
 ```
 
-Dil Python 3.12. Tek zorunlu dış kütüphane `anthropic`. Testler için `pytest`. Testlerde model çağrısı taklit edilir, bu yüzden testler API anahtarı istemez.
+Dil Python 3.12 ya da daha yenisi. Tek zorunlu dış kütüphane `anthropic`. Testler için `pytest`. Testlerde model çağrısı taklit edilir, bu yüzden testler API anahtarı istemez.
 
 ## 13. Yapım sırası
 
@@ -549,14 +550,14 @@ Beklenen efor 6-8 saat (RULE-2), süre 7 gündür (RULE-1). Süre daralırsa alt
 4. Altı ajanın kaydı, oylama, kontrolcü ve düzenlerin karşılaştırılması.
 5. README, değerlendirme raporu, tasarım notu.
 6. İkinci veritabanı ile ölçüm.
-7. Yerel kontrolcü denemesi.
+7. Yerel kontrolcü denemesi (yapılmadı).
 8. Bonus maddeler.
 
 5. adım kesilemez, çünkü zorunlu teslimattır.
 
-## 14. Önerilen ve onaylanan noktalar
+## 14. Kesinleşen noktalar
 
-Tasarımın tamamı 24 Aralık 2026'da kullanıcı tarafından onaylandı.
+Tasarım 24 Aralık 2026'da kesinleşti.
 
 1. Örnek değerler kategori, kupon, iade nedeni ve şehirden seçilir, sütun başına 3 tanedir. Model verinin tarih aralığını da görür. Müşteri ve ürün adları gösterilmez (Bölüm 4).
 2. Dönemlik net ciroda sipariş tarihi esas alınır (Bölüm 6).

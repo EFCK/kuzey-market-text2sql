@@ -4,22 +4,23 @@ Program Türkçe bir soruyu SQL'e çevirir ve sorguyu SQLite veritabanında salt
 
 > **Sonuç:** Teslim edilen düzen (3 Sonnet ajanı, gerektiğinde Opus kontrolcü) hem verilen veritabanında hem de farklı veri içeren ikinci bir veritabanında 48 sorunun 48'ini doğru cevapladı. 7 örnek soru da buna dahildir. Kalan 41 soru bu proje için yazıldı, bu yüzden gerçek kullanımda sonuç daha düşük olabilir. Ayrıntı ve sınırlar [değerlendirme raporundadır](docs/evaluation_report.md).
 
-Aşağıdaki örnek yalnızca çıktının biçimini gösterir. SQL'i, cümleyi ve varsayımları model yazmadı, elle yazıldı. Sorguyu ve biçimi programın kendi kodu üretti. `…` ile kısaltılan yer view tanımıdır.
+Aşağıdaki cevap, ölçümde kaydedilen gerçek model cevabıdır (S01). `…` ile kısaltılan yer view tanımıdır.
 
 ```
-$ python ask.py --db CaseStudy/ecommerce_dev.db --question "Mart ayında kaç sipariş verildi?"
-Mart 2025'te 199 sipariş verildi.
+$ python ask.py --db CaseStudy/ecommerce_dev.db --question "Haziranda kaç sipariş iptal edilmiş?"
+Haziran 2025'te 22 sipariş iptal edildi.
 Varsayım: Yıl söylenmediği için 2025 alındı.
-Varsayım: İptal edilen siparişler ve hesabı silinmiş müşterilerin siparişleri de sayıldı.
+Varsayım: Veride iptal tarihi olmadığı için dönem sipariş tarihine göre seçildi.
+Varsayım: Hesabı silinmiş müşterilerin siparişleri de sayıldı.
 
 SQL:
 WITH v_orders AS (SELECT … FROM main.orders)
-SELECT COUNT(*) AS siparis FROM v_orders WHERE order_month = '2025-03'
+SELECT COUNT(*) AS iptal_sayisi FROM v_orders WHERE status = 'cancelled' AND order_month = '2025-06'
 ```
 
 ## Kurulum
 
-Python 3.12 gerekir. Program için tek dış kütüphane `anthropic` paketidir. Komutları proje klasöründe çalıştırın.
+Python 3.12 ya da daha yeni bir sürüm gerekir (3.12, 3.13 ve 3.14 ile denendi). Eski sürümde program bunu yazıp durur. Program için tek dış kütüphane `anthropic` paketidir. Komutları proje klasöründe çalıştırın.
 
 **`uv` ile:**
 
@@ -29,7 +30,7 @@ source .venv/bin/activate
 uv pip install -r requirements.txt
 ```
 
-**`venv` ile:**
+**`venv` ile** (önce `python3 --version` ile sürümü kontrol edin):
 
 ```bash
 python3 -m venv .venv
@@ -77,6 +78,8 @@ Bu komutlar ücretli API çağrısı yapar.
 
 **Sonuç dosyası:** Her soru için `id`, `question`, `sql`, `rows` ve `answer` yazılır. Sorgu çalışmadıysa `sql` ve `rows` `null` olur. Dosya her sorudan sonra yenilenir. Bu yüzden yarıda kalan çalıştırmada biten cevaplar kaybolmaz.
 
+**Reddedilen anahtar:** API anahtarı ya da hesabı reddederse (HTTP 401, 402, 403) toplu çalıştırma o soruda durur ve nedeni yazar. Kalan sorular sonuç dosyasında yer almaz.
+
 **Kullanıcıya soru:** Program yalnızca tek soruda ve terminalde soru sorar. Toplu çalıştırma hiç cevap beklemez.
 
 **Çıkış kodları:**
@@ -85,7 +88,7 @@ Bu komutlar ücretli API çağrısı yapar.
 |---|---|
 | 0 | Cevap yazıldı. Ret ve netleştirme de cevaptır. Toplu çalıştırma, bazı sorular cevaplanamasa da 0 verir |
 | 1 | Tek soru cevaplanamadı |
-| 2 | Program başlayamadı ya da sonuç dosyası yazılamadı |
+| 2 | Program başlayamadı, sonuç dosyası yazılamadı ya da toplu çalıştırmada API anahtarı reddedildi |
 | 130 | Kullanıcı programı durdurdu |
 
 **Günlük:** Her soru `logs/usage.jsonl` dosyasına bir satır ekler. Satırda zaman, soru kimliği, düzen, süre, çağrı ve token sayısı, tahmini maliyet, cevap veren modeller ve teknik hata bulunur. Soru metni, SQL ve sonuç günlüğe yazılmaz.
@@ -152,7 +155,13 @@ python eval/record.py --db CaseStudy/ecommerce_dev.db --questions eval/questions
 3. Kayıt komutunu seçilen ajanlarla yeniden çalıştırın, örneğin `--check A4` ya da `--check A4+A5+A6`. Bu adım, kontrolcünün her soruda çalıştığı düzeni kaydeder. O da `--max-cost TUTAR --yes` olmadan yalnızca tahmin yazar.
 4. Yeniden puanlayın. Rapor, kontrolcünün her soruda çalışıp çalışmayacağını yazar.
 
-İkinci veritabanı için `--db ../ikinci.db` ve ayrı bir kayıt dosyası kullanın.
+Raporun ikinci veritabanı sonuçları `ask.py --batch` çıktısıdır. Onları puanlamak ücretsizdir. Önce yukarıdaki komutla `../ikinci.db` dosyasını üretin:
+
+```bash
+python eval/score.py --db ../ikinci.db --questions eval/questions.json --results eval/records/second_vote.json --today 2026-12-25
+```
+
+`second_opus.json` ve `second_sonnet.json` aynı komutla puanlanır. Bu çalıştırmaların süre, token ve maliyet kayıtları yanlarındaki `_usage.jsonl` dosyalarındadır.
 
 ## Mimari
 
@@ -195,8 +204,9 @@ Varsayılan `vote` düzeninde kod, ajanların sonuçlarını karşılaştırır 
 1. Kod, SQL'i önce boş bir veritabanında derler. Asıl tabloları okuyan, değişiklik yapan ya da birden çok komut içeren SQL burada durur.
 2. Dosya salt okuma açılır ve `query_only` açıktır.
 3. SQLite yalnızca izinli sütunları ve fonksiyonları kullandırır.
-4. Bir sorgu en fazla 5 saniye sürer. Sonuç en fazla 1000 satır ve yaklaşık 10 MB olabilir.
-5. Kod, cevaptaki ve satırlardaki e-posta adreslerini gizler.
+4. Bir sorgu 5 saniyede durdurulur. Sonuç en fazla 1000 satır ve yaklaşık 10 MB olabilir.
+5. Müşteri adı ile e-posta alan adı aynı sorguda okunamaz. Çoğu adres `ad.soyad@alan` biçimindedir, bu yüzden ikisi birlikte adresi verir.
+6. Kod, cevaptaki ve satırlardaki e-posta adreslerini gizler.
 
 **Hiçbir model sorgu sonucunu görmez.** Müşteri verisi böylece API'ye gitmez. Verideki gizli bir talimat da sonuç yoluyla modele ulaşamaz. Verilen veritabanında bir ürün açıklaması böyle bir talimat içerir. Veritabanından modele yalnızca şunlar gider: siparişlerin tarih aralığı ve kategori, kupon, iade nedeni ve şehir için en sık geçen üçer değer.
 
@@ -204,7 +214,7 @@ Varsayılan `vote` düzeninde kod, ajanların sonuçlarını karşılaştırır 
 
 **Şablon, modelin sayı uydurmasını zorlaştırır.** Model cümleyi sorgu çalışmadan yazar. Sayıları kod yerleştirir. Kaynağı olmayan bir sayı içeren cümle kullanılmaz, onun yerine sonuç listesi yazılır.
 
-**Oylama ve kontrolcü farklı hatalar içindir.** Oylama, bir ajanın rastgele hatasını yakalayabilir. Kontrolcü, SQL'i iş kurallarıyla karşılaştırır. İkisi de ek çağrı ister ve kontrolcü doğru bir SQL'i bozabilir. Ölçümde bütün oylama düzenleri ve en iyi tek ajanlar aynı sonucu verdi: 48/48. Yalnızca bir Sonnet ajanı (A5) tek başına bir soruyu kaçırdı ve oylama bu soruyu doğru cevapladı. Seçim kuralı en ucuz düzeni, yani tek Sonnet ajanını gösterdi. 3 Sonnet ajanını yine de ben seçtim. Bu, ölçümün sonucu değil, benim tercihimdir (bkz. [Bilinen eksikler](#bilinen-eksikler)).
+**Oylama ve kontrolcü farklı hatalar içindir.** Oylama, bir ajanın rastgele hatasını yakalayabilir. Kontrolcü, SQL'i iş kurallarıyla karşılaştırır. İkisi de ek çağrı ister ve kontrolcü doğru bir SQL'i bozabilir. Ölçümde bütün oylama düzenleri ve en iyi tek ajanlar aynı sonucu verdi: 48/48. Yalnızca bir Sonnet ajanı (A5) tek başına bir soruyu kaçırdı ve oylama bu soruyu doğru cevapladı. Seçim kuralı en ucuz düzeni, yani tek Sonnet ajanını gösterdi. 3 Sonnet ajanını yine de ben seçtim: oylama, tek ajanın rastgele hatasına karşı koruma sağlar. Bu, ölçümün sonucu değil, benim tercihimdir (bkz. [Bilinen eksikler](#bilinen-eksikler)).
 
 **Sistem sessizce tahmin yapmaz.** Makul bir yorum varsa cevap verir ve varsayımı yazar. Yoksa terminaldeki kullanıcıya sorar. Çünkü yanlış yorumla bulunan bir sayı da doğru görünür.
 
@@ -212,7 +222,7 @@ Varsayılan `vote` düzeninde kod, ajanların sonuçlarını karşılaştırır 
 
 ## Varsayımlar
 
-Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve cevapta yazar. Bu kurallar prompt'tadır. Ölçüm, modelin varsayımı yazıp yazmadığına da bakar.
+Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve cevapta yazar. Bu kurallar prompt'tadır. Ölçüm, çoğu satırda modelin varsayımı yazıp yazmadığına da bakar. Son iki satır ve "Kaç iade yapıldı?" için sette soru yoktur, bu yorumlar ölçülmedi.
 
 | Soru | Kullanılan yorum |
 |---|---|
@@ -230,7 +240,17 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 ## Bilinen eksikler
 
 **Düzen seçimi**
-- Denenen verilerde tek Opus ajanı ile 3 Sonnet ajanı iki veritabanında da aynı doğruluğu verdi (48/48). Tek Opus biraz daha ucuzdu: soru başına 0,0110 ve 0,0102 dolar, 3 Sonnet'te 0,0119 ve 0,0132 dolar. Yani 3 Sonnet'in ölçülmüş bir üstünlüğü yoktur. Onu yine de kullanıyorum: for the love of the game.
+- Denenen verilerde tek Sonnet (A4), tek Opus (A1) ve 3 Sonnet iki veritabanında da aynı doğruluğu verdi (48/48). Yani 3 Sonnet'in ölçülmüş bir üstünlüğü yoktur.
+- Teslim edilen düzen en ucuzu değildir:
+
+  | Düzen | Soru başına $, verilen veritabanı | Soru başına $, ikinci veritabanı |
+  |---|---|---|
+  | Tek Sonnet (A4), seçim kuralının sonucu | 0,0057 | 0,0067 |
+  | Tek Opus (A1) | 0,0110 | 0,0102 |
+  | 3 Sonnet, gerektiğinde Opus kontrolcü (teslim edilen) | 0,0119 | 0,0132 |
+
+- 3 Sonnet'i iki nedenle seçtim. Teknik neden: tek ajanın rastgele bir hatasını diğer ikisi düzeltebilir. Ölçümde bunun tek örneği var: A5 tek başına S41'i kaçırdı, oylama kaçırmadı. Tek örnek bir kanıt değildir. Kişisel neden: for the love of the game.
+- Tek Sonnet'i çalıştırmak için `text2sql/config.py` içinde `SINGLE_AGENT = "A4"` yazın ve `--mode single` kullanın.
 
 **Yapılmayan bonus maddeler**
 - Soruya göre tablo seçimi (BONUS-1) yoktur. Model her soruda 6 view'ın hepsinin açıklamasını görür. Veritabanı küçük olduğu için bunu burada denemeye gerek görmedim: açıklamalar prompt'un yalnızca %9'udur (18.500 karakterin yaklaşık 1.700'ü). Yanlış tablo seçilirse model gereken tabloyu görmez ve sonuç bozulur. Bu adım ayrıca ek testler gerektirir. Veritabanı büyük olsaydı, şemanın prompt'ta tuttuğu yeri azaltmak için tablo seçimi yapılması gerekirdi. 200 tablolu ortam için plan [tasarım notundadır](docs/design_note.md).
@@ -239,7 +259,8 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 **Çalıştırma**
 - Bir Anthropic API anahtarı ya da girişi gerekir. Yerel model desteği yoktur.
 - Süre sınırı her sorgu için ayrıdır. Bir sorunun toplam süresi sınırlı değildir.
-- Süre sınırı, tek bir yavaş SQLite fonksiyonunu ortasında durduramaz. Metin boyutu sınırı bu riski azaltır.
+- Süre sınırı, tek bir SQLite adımını ortasında durduramaz. Bu yüzden bir adımın işleyebileceği metin 100 bin baytla sınırlıdır. Bilerek yavaş yazılmış altı sorgu denendi, en uzunu 5,6 saniyede durdu.
+- Hesapta kredi yoksa API bunu HTTP 400 ile bildirebilir. O durumda toplu çalıştırma durmaz, bütün sorular cevapsız kalır. Neden ekrana yazılır.
 - `vote` düzeninde Ctrl-C, çalışan çağrıların bitmesini bekler.
 
 **Sohbet sayfası**
@@ -253,6 +274,7 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 - Soru metni modele gider. Soruya yazılan kişisel bilgi bilgisayardan çıkar.
 - Kontrolcünün kullandığı Opus 5.6, verinin 30 gün saklanmasını gerektirir. İstisna, Anthropic'in sıfır saklama için uygun bulduğu kurumlardır.
 - E-posta adresi kapalıdır, alan adı açıktır. Kişiye özel, nadir bir alan adı tek bir kişiyi gösterebilir.
+- Ad ile alan adı aynı sorguda okunamaz. Ama iki ayrı soruyla müşteri numarası üzerinden birleştirilebilir. Verilen veritabanında 450 adresin 306'sı bu yolla tahmin edilebilir. Bunu tam kapatmak için alan adı yalnızca sayımlarda açılmalıdır.
 - Kötü niyetli bir SQL, bilerek hata verip vermeyerek modele küçük bir bilgi taşıyabilir. Modele sonuç satırı gitmez, ama sorgunun hata verdiği ve hatanın türü gider.
 - Modele giden örnek değerlerden biri kısa bir talimat içerebilir. Prompt bunu veri sayar, ama bu kesin bir koruma değildir. Asıl koruma yukarıdaki katmanlardır.
 
