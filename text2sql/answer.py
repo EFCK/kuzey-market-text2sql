@@ -7,14 +7,13 @@ from datetime import date
 
 from text2sql.config import LIMITS
 from text2sql.database import QueryResult
-from text2sql.guards import check_text, mask_emails, one_line
+from text2sql.guards import SLOT, check_text, mask_emails, one_line
 
 NOT_FOUND = "Bu koşula uyan kayıt bulunamadı."
 UNKNOWN_ASSUMPTION = "Soru birden fazla şekilde yorumlanabilir. Kullanılan yorum `sql` alanındaki sorgudadır."
 
 _MONTHS = "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık".split()
 _TURKISH_SEPARATORS = str.maketrans(",.", ".,")  # 1,234.5 -> 1.234,5
-_SLOT = re.compile(r"\{([^{}]*)\}")
 _PREFIX = re.compile(r"^(?:varsay[ıiİI]m:\s*)+", re.IGNORECASE)
 _NAME_CHARS = 60  # başlık olarak gösterilen SQL sütun adının en fazla uzunluğu
 
@@ -112,16 +111,16 @@ def _body(template: str, columns: list[ColumnFormat], result: QueryResult, sourc
     kinds = [formats[name].kind if name in formats else "metin" for name in result.columns]
 
     template = one_line(template)
-    slots = set(_SLOT.findall(template))
+    slots = set(SLOT.findall(template))
     # Kontrol doldurulmamış şablona yapılır: gerçek bir ürün adında sayı geçebilir.
     usable = (template and len(set(result.columns)) == len(result.columns)
-              and slots <= set(result.columns) and _safe(template, sources))
+              and slots <= set(result.columns) and check_text(template, sources, LIMITS.template_chars, slots))
     if not usable:
         return _list(result, titles, kinds)
 
     first = {name: format_value(value, kind) for name, value, kind in zip(result.columns, result.rows[0], kinds)}
     # Tek geçişte doldurulur: veritabanından gelen `{...}` metni yeniden doldurulmaz.
-    lines = [_SLOT.sub(lambda match: first[match[1]], template)]
+    lines = [SLOT.sub(lambda match: first[match[1]], template)]
     # Şablon her sütunu kullanmıyorsa liste de gösterilir, böylece hiçbir veri kaybolmaz.
     if len(result.rows) > 1 or result.truncated or slots != set(result.columns):
         lines += _list(result, titles, kinds)

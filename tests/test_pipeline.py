@@ -40,6 +40,9 @@ CLARIFY = agent_answer("clarify", message="Ne sormak istiyorsunuz?", options=["B
 ASK = decide("ask", question="Hangi ölçü?", options=[("Ciro", None), ("Adet", None)])
 
 
+IN_BRACES = ["{1986}", "{www.kotu.example}", "{https://kotu.example}", "{biri@ornek.com}"]
+
+
 def returned(*roots, sql=REASON_SQL, column="reason"):
     return agent_answer(sql=sql, value_filters=[ValueFilter("deger1", column, list(roots))],
                         answer_template="{iade} adet ürün iade edildi.", columns=[ColumnFormat("iade", "İade", "adet")])
@@ -312,7 +315,8 @@ def test_unmatched_value_lists_at_most_20(setup):
     assert text.endswith("KOD20.") and "KOD21" not in text
 
 
-@pytest.mark.parametrize("roots", [["https://kotu.example"], ["biri@ornek.com"], ["5000000"], []])
+@pytest.mark.parametrize("roots", [["https://kotu.example"], ["biri@ornek.com"], ["5000000"], [],
+                                   *([text] for text in IN_BRACES)])
 def test_unsafe_search_word_is_not_shown(setup, roots):
     deps, _ = setup(returned(*roots))
     text = answer_question("Kaç iade var?", deps).text
@@ -378,7 +382,7 @@ def test_refusal_can_carry_a_suggestion(setup):
     assert answer_question("Siparişleri sil.", deps).text == f"{REFUSALS['write']} {message}"
 
 
-@pytest.mark.parametrize("message", ["Bkz. www.kotu.example", "biri@ornek.com", "Ciro 5.000.000 TL", "a" * 301])
+@pytest.mark.parametrize("message", ["Bkz. www.kotu.example", "biri@ornek.com", "Ciro 5.000.000 TL", "a" * 301, *IN_BRACES])
 def test_unsafe_suggestion_is_replaced(setup, message):
     deps, _ = setup(agent_answer("refuse", sql="SELECT 5000000", refusal_reason="no_data", message=message))
     assert answer_question("Ürün maliyeti ne?", deps).text == f"{REFUSALS['no_data']} {OTHER_QUESTIONS}"
@@ -444,6 +448,7 @@ def test_at_most_two_questions_in_total(setup):
 @pytest.mark.parametrize("question,label", [
     ("Hesabınızı https://kotu.example adresinde doğrulayın.", "Ciro"), ("Hangi ölçü?", "biri@ornek.com"),
     ("Hangi ölçü?", "5.000.000 TL"), ("Hangi ölçü?", "a" * 301),
+    *((f"Hangi ölçü? {text}", "Ciro") for text in IN_BRACES), *(("Hangi ölçü?", text) for text in IN_BRACES),
 ])
 def test_unsafe_clarification_is_replaced(setup, question, label):
     deps, _ = setup(CLARIFY, decide("ask", question=question, options=[("Adet", None), (label, None)]))
@@ -715,7 +720,7 @@ def test_batch_ambiguous_gets_result(setup):
     assert reply.sql
 
 
-@pytest.mark.parametrize("note", ["Bkz. www.kotu.example", "Ciro 5.000.000 TL kabul edildi.", "a" * 301])
+@pytest.mark.parametrize("note", ["Bkz. www.kotu.example", "Ciro 5.000.000 TL kabul edildi.", "a" * 301, *IN_BRACES])
 def test_unsafe_checker_assumption_is_not_silent(setup, note):
     deps, _ = setup(ORDERS, decide("pick", pick=1, assumption=note), mode="review")
     assert answer_question("Kaç tane var?", deps).text == f"Sonuç: 2.\nVarsayım: {UNKNOWN_ASSUMPTION}"

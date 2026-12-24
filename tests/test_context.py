@@ -171,7 +171,7 @@ def test_period_names_in_the_prompt_pass_the_text_check(dev_catalog):
     assert '"geçen ay" yerine "Eylül 2025"' in month_rule
 
     def accepted(question, template):
-        return check_text(template, text_sources(question, ":bugun", TODAY, dev_catalog), LIMITS.template_chars)
+        return check_text(template, text_sources(question, ":bugun", TODAY, dev_catalog), LIMITS.template_chars, {"n"})
 
     assert accepted("Geçen ay kaç sipariş verildi?", "Kasım 2026'da {n} sipariş verildi.")
     assert not accepted("Dün kaç sipariş verildi?", "23 Aralık 2026'da {n} sipariş verildi.")
@@ -354,10 +354,11 @@ def test_example_texts_follow_the_text_rules(make_catalog):
     for example in EXAMPLES:
         answer = example.answer
         sources = text_sources(example.question, answer["sql"] or "", EXAMPLE_TODAY, catalog)
-        texts = [answer["answer_template"], answer["message"], *answer["assumptions"], *answer["options"]]
+        texts = [answer["message"], *answer["assumptions"], *answer["options"]]
         assert all(check_text(text, sources, LIMITS.template_chars) for text in texts if text)
-        template = answer["answer_template"] or ""
-        assert set(re.findall(r"\{(\w+)\}", template)) <= {column["name"] for column in answer["columns"]}
+        template, names = answer["answer_template"] or "", {column["name"] for column in answer["columns"]}
+        assert check_text(template, sources, LIMITS.template_chars, names)
+        assert set(re.findall(r"\{(\w+)\}", template)) <= names
         assert not re.search(r"\}['’\w]", template)  # yer tutucuya ek bağlanmaz
 
 

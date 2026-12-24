@@ -3,6 +3,7 @@
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Collection
 from contextlib import closing
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -27,6 +28,7 @@ FIXED_NUMBERS = "1 3 28 29 30 31"
 _EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)*")
 _LINK = re.compile(r"https?://|www\.", re.IGNORECASE)
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+SLOT = re.compile(r"\{([^{}]*)\}")  # cevap şablonundaki `{sutun}` yer tutucusu
 # Tırnak içindeki metinler ve adlar tek parça yakalanır. Geriye kalan `:ad` parçaları yer tutucudur.
 PLACEHOLDER = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|:\w+""")
 _LITERAL = re.compile(r"'(?:[^']|'')*'")
@@ -135,13 +137,17 @@ def _numbers(text: str) -> list[set[Decimal]]:
     return found
 
 
-def check_text(text: str, sources: str, max_chars: int) -> bool:
-    """Metin kısa mı, bağlantı ve e-posta içermiyor mu, her sayının `sources` içinde bir kaynağı var mı?"""
+def check_text(text: str, sources: str, max_chars: int, slots: Collection[str] = ()) -> bool:
+    """Metin kısa mı, bağlantı ve e-posta içermiyor mu, her sayının `sources` içinde bir kaynağı var mı?
+
+    `slots`, kodun gerçek değerle dolduracağı yer tutucuların adlarıdır, yalnızca cevap şablonunda verilir.
+    Kullanıcı bu adları görmez, bu yüzden içlerindeki sayılara bakılmaz. Diğer süslü parantezler olduğu gibi görünür.
+    """
     if len(text) > max_chars or _LINK.search(text) or _EMAIL.search(text):
         return False
     known = set().union(*_numbers(sources), *_numbers(re.sub(r"[.,]", " ", sources)))
-    without_placeholders = re.sub(r"\{[^{}]*\}", " ", text)
-    return all(readings & known for readings in _numbers(without_placeholders))
+    shown = SLOT.sub(lambda match: " " if match[1] in slots else match[0], text)
+    return all(readings & known for readings in _numbers(shown))
 
 
 def text_sources(question: str, sql: str, today: date, catalog) -> str:

@@ -50,7 +50,7 @@ def test_longest_question_is_accepted():
 
 
 def test_text_rules():
-    assert check_text("gmail.com kullanan {n} müşteri var.", "", 300)
+    assert check_text("gmail.com kullanan {n} müşteri var.", "", 300, {"n"})
     for bad in ["https://x.co {n}", "www.x.co", "a@b.com", "Ciro 5.000.000 TL"]:
         assert not check_text(bad, "", 300)
     assert check_text("2025 cirosu {ciro}.", "2025 cirosu ne kadar?", 300)
@@ -60,10 +60,19 @@ def test_text_rules():
 @pytest.mark.parametrize("text,sources,ok", [
     ("Fiyatı 1.500 TL üstü {n} ürün", "list_price > 1500", True), ("%12,5 indirim", "x * 12.5", True),
     ("1 Mart 2025", "order_date >= '2025-03-01'", True), ("01.03.2025", "'2025-03-01'", True),
-    ("İlk {ilk10} ürün", "", True), ("İlk 10 ürün", "LIMIT 100", False),
+    ("İlk 10 ürün", "LIMIT 100", False), ("Yıl {1986} alındı.", "", False), ("Yıl {1986} alındı.", "1986", True),
 ])
 def test_numbers_need_a_source(text, sources, ok):
     assert check_text(text, sources, 300) is ok
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("İlk {ilk10} ürün", True), ("İlk {ilk10} ürün, {1986}", False), ("{{ilk10} 1986}", False), ("{ilk10 }", False),
+    ("{ilk10} www.x.co", False), ("{ilk10} a@b.com", False), ("{ilk10}" + "a" * 300, False),
+])
+def test_only_filled_slots_may_have_unsourced_numbers(text, ok):
+    assert check_text(text, "", 300, {"ilk10"}) is ok
+    assert not check_text(text, "", 300)
 
 
 def test_text_sources(dev_catalog):

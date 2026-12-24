@@ -87,6 +87,26 @@ def test_bad_template_text_falls_back_to_list(template):
     assert render(template, COUNT, result(["n"], (4,)), [], "") == "Sipariş sayısı\n1. 4"
 
 
+IN_BRACES = ["{1986}", "{www.kotu.example}", "{https://kotu.example}", "{biri@ornek.com}"]
+
+
+@pytest.mark.parametrize("bad", IN_BRACES)
+def test_text_inside_braces_is_checked(bad):
+    one = result(["n"], (4,))
+    assert render(f"{{n}} sipariş {bad}", COUNT, one, [], "") == "Sipariş sayısı\n1. 4"
+    assert render("", [ColumnFormat("n", f"Yıl {bad}", "adet")], one, [], "") == "n\n1. 4"
+    assert render("{n}", COUNT, one, [f"Yıl {bad} alındı."], "") == f"4\n{UNKNOWN_ASSUMPTION}"
+
+
+@pytest.mark.parametrize("name", IN_BRACES[1:])
+def test_column_name_inside_braces_is_checked(name):
+    assert render("", [], result([name], (4,)), [], "") == "Sütun 1\n1. 4"
+
+
+def test_slot_name_may_contain_a_number():
+    assert render("İlk ürün: {ilk10}.", [], result(["ilk10"], ("Saksı",)), [], "") == "İlk ürün: Saksı."
+
+
 def test_numbers_in_database_values_do_not_reject_the_template():
     text = render("En pahalı: {urun}.", SALES[:1], result(["urun"], ("Saksı 5000",)), [], "")
     assert text == "En pahalı: Saksı 5000."
