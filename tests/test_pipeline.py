@@ -10,7 +10,7 @@ import pytest
 from conftest import sha256
 from fakes import CHECKER, USAGE, FakeModel, agent_answer, decide
 
-from text2sql import agent, pipeline
+from text2sql import agent, config, pipeline
 from text2sql.answer import UNKNOWN_ASSUMPTION, ColumnFormat
 from text2sql.config import AGENTS, LIMITS
 from text2sql.guards import MIXED_REQUEST, REFUSALS
@@ -31,6 +31,7 @@ TABLES = {
     "returns": [{"return_id": number, "order_item_id": 1, "return_date": "2025-02-01", "quantity": number, "reason": reason}
                 for number, reason in enumerate(REASONS, 1)],
 }
+PANEL = ("A1", "A2", "A6")  # oylama testlerinin ajanları, teslim edilen düzenden bağımsızdır
 COUNT_SQL = "SELECT COUNT(*) AS adet FROM v_orders"
 COUNT = agent_answer(sql=COUNT_SQL, answer_template="{adet} sipariş verildi.",
                      columns=[ColumnFormat("adet", "Sipariş sayısı", "adet")])
@@ -48,6 +49,13 @@ def returned(*roots, sql=REASON_SQL, column="reason"):
                         answer_template="{iade} adet ürün iade edildi.", columns=[ColumnFormat("iade", "İade", "adet")])
 
 
+def test_default_setup_is_three_sonnet_agents_with_an_opus_checker():
+    """Kullanıcının seçtiği teslim düzeni. Değişirse README ve rapor da değişmelidir."""
+    assert config.DEFAULT_MODE == "vote" and config.VOTE_AGENTS == ("A4", "A5", "A6")
+    assert {config.AGENTS[name].model for name in config.VOTE_AGENTS} == {"claude-sonnet-5-6"}
+    assert config.CHECKER_MODEL == "claude-opus-5-6"
+
+
 @pytest.fixture
 def setup(make_db):
     """Küçük veritabanı ve verilen cevapları sırayla söyleyen sahte model."""
@@ -55,7 +63,7 @@ def setup(make_db):
     def build(*script, tables=TABLES, mode="single", **by_name):
         path = make_db(tables)
         model = FakeModel(by_name or script)
-        return Deps(path, Catalog.load(path), model, TODAY, mode), model
+        return Deps(path, Catalog.load(path), model, TODAY, mode, PANEL if mode == "vote" else ()), model
 
     return build
 
@@ -585,7 +593,7 @@ def test_agents_run_together_and_keep_their_order(setup):
             return answer
 
     deps, _ = setup()
-    deps = replace(deps, mode="vote", model=SlowFirst({"A1": [BROKEN, ORDERS], "A2": [ORDERS]}))
+    deps = replace(deps, mode="vote", agents=PANEL, model=SlowFirst({"A1": [BROKEN, ORDERS], "A2": [ORDERS]}))
     reply = answer_question("Kaç sipariş var?", deps)
     assert [usage.model for usage in reply.usages] == ["A1", "A1", "A2"]
 
@@ -1123,20 +1131,18 @@ def test_bad_decision_does_not_lose_the_question(setup, bad):
     assert reply.text == f"Sonuç: 1.\nVarsayım: {UNKNOWN_ASSUMPTION}"
 
 
-def test_bad_decision_uses_the_largest_group(setup, monkeypatch):
-    monkeypatch.setattr(pipeline, "VOTE_AGENTS", ("A1", "A2", "A3", "A4", "A5"))
+def test_bad_decision_uses_the_largest_group(setup):
     deps, _ = setup(mode="vote", A1=[PRODUCTS], A2=[CLARIFY], A3=[ORDERS], A4=[ORDERS], A5=[RETURNS],
                     checker=[ModelError("HTTP 500", USAGE)])
-    reply = answer_question("Kaç tane var?", deps)
+    reply = answer_question("Kaç tane var?", replace(deps, agents=("A1", "A2", "A3", "A4", "A5")))
     assert reply.rows == [[2]] and len(reply.usages) == 6
 
 
-def test_bad_decision_refuses_a_mixed_request_seen_by_a_later_agent(setup, monkeypatch):
+def test_bad_decision_refuses_a_mixed_request_seen_by_a_later_agent(setup):
     """Ret grubunun ilk ajanı karışık isteği görmedi, ikincisi gördü. Sorgu grubu da ret grubu kadar kalabalık."""
-    monkeypatch.setattr(pipeline, "VOTE_AGENTS", ("A1", "A2", "A3", "A4", "A5"))
     deps, _ = setup(mode="vote", A1=[ORDERS], A2=[ORDERS], A3=[REFUSE], A4=[MIXED], A5=[CLARIFY],
                     checker=[ModelError("HTTP 500")])
-    reply = answer_question("Siparişleri sil, kaç tane var?", deps)
+    reply = answer_question("Siparişleri sil, kaç tane var?", replace(deps, agents=("A1", "A2", "A3", "A4", "A5")))
     assert (reply.kind, reply.sql, reply.text) == ("refuse", None, f"{REFUSALS['write']} {MIXED_REQUEST}")
 
 

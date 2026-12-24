@@ -46,6 +46,6 @@ AGENTS: dict[str, AgentSpec] = {spec.id: spec for spec in (
     AgentSpec("A6", SONNET, "plan"),
 )}
 
-DEFAULT_MODE = "single"  # seçenek verilmezse çalışan düzen
+DEFAULT_MODE = "vote"    # seçenek verilmezse çalışan düzen
 SINGLE_AGENT = "A1"      # tek ajanlı düzenlerde çalışan ajan
-VOTE_AGENTS = ("A1", "A2", "A6")  # oylamaya katılan ajanlar, sıra eşitliği bozar
+VOTE_AGENTS = ("A4", "A5", "A6")  # oylamaya katılan ajanlar, sıra eşitliği bozar

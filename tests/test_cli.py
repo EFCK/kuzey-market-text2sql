@@ -12,7 +12,7 @@ import pytest
 from conftest import sha256
 from fakes import USAGE, FakeModel, agent_answer, decide
 
-from text2sql import cli
+from text2sql import cli, config
 from text2sql.answer import ColumnFormat
 from text2sql.guards import REFUSALS
 from text2sql.llm import ModelError
@@ -46,6 +46,7 @@ def isolated(monkeypatch, tmp_path):
     for name in ("HOME", "USERPROFILE", "APPDATA"):
         monkeypatch.setenv(name, str(home))
     monkeypatch.setattr(cli, "LOG_PATH", tmp_path / "logs" / "usage.jsonl")
+    monkeypatch.setattr(cli, "DEFAULT_MODE", "single")  # çoğu test tek cevapla çalışır, düzeni denemez
 
 
 @pytest.fixture
@@ -374,7 +375,7 @@ def test_log_has_no_rows(batch):
 
 
 def test_unexpected_agent_error_shows_no_other_answer(db, capsys):
-    model = FakeModel({"A1": [COUNT], "A2": [RuntimeError("gizli metin")]})
+    model = FakeModel({"A4": [COUNT], "A5": [RuntimeError("gizli metin")]})
     assert cli.main(["--db", str(db), "--question", QUESTION, "--mode", "vote"], model) == 1
     out, err = capsys.readouterr()
     assert out == f"{FAILED}\n"
@@ -420,10 +421,17 @@ def test_wrong_options_exit_with_message(argv, capsys):
 
 
 @pytest.mark.parametrize("mode,script", [
-    ("review", [COUNT, decide("pick", pick=1)]), ("vote", {"A1": [COUNT], "A2": [COUNT]})])
+    ("review", [COUNT, decide("pick", pick=1)]), ("vote", {"A4": [COUNT], "A5": [COUNT]})])
 def test_every_mode_answers(mode, script, db, capsys):
     assert cli.main(["--db", str(db), "--question", QUESTION, "--mode", mode], FakeModel(script)) == 0
     assert "2 sipariş verildi." in capsys.readouterr().out
+
+
+def test_without_mode_the_delivered_setup_runs(db, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "DEFAULT_MODE", config.DEFAULT_MODE)
+    model = FakeModel({"A4": [COUNT], "A5": [COUNT]})
+    assert cli.main(["--db", str(db), "--question", QUESTION], model) == 0
+    assert sorted(model.callers) == ["A4", "A5"] and "2 sipariş verildi." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", ["yok.db", "metin.db"])
