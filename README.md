@@ -2,7 +2,7 @@
 
 Program Türkçe bir soruyu SQL'e çevirir ve sorguyu SQLite veritabanında salt okuma çalıştırır. Sonra sonucu bir cümleyle ve yaptığı varsayımlarla birlikte yazar.
 
-> **Sonuç:** Teslim edilen düzen (3 Sonnet ajanı, gerektiğinde Opus kontrolcü) verilen veritabanında 48 sorunun 48'ini doğru cevapladı. 7 örnek soru da buna dahildir. Kalan 41 soru bu proje için yazıldı, bu yüzden gerçek kullanımda sonuç daha düşük olabilir. Ayrıntı ve sınırlar [değerlendirme raporundadır](docs/evaluation_report.md).
+> **Sonuç:** Teslim edilen düzen (3 Sonnet ajanı, gerektiğinde Opus kontrolcü) hem verilen veritabanında hem de farklı veri içeren ikinci bir veritabanında 48 sorunun 48'ini doğru cevapladı. 7 örnek soru da buna dahildir. Kalan 41 soru bu proje için yazıldı, bu yüzden gerçek kullanımda sonuç daha düşük olabilir. Ayrıntı ve sınırlar [değerlendirme raporundadır](docs/evaluation_report.md).
 
 Aşağıdaki örnek yalnızca çıktının biçimini gösterir. SQL'i, cümleyi ve varsayımları model yazmadı, elle yazıldı. Sorguyu ve biçimi programın kendi kodu üretti. `…` ile kısaltılan yer view tanımıdır.
 
@@ -117,7 +117,7 @@ Client("http://127.0.0.1:7860").predict("Şu anda satışta kaç ürün var?", a
 
 Gizli test için `--mode` yazmayın. Varsayılan düzen `vote` çalışır: SQL'i 3 ajan `claude-sonnet-5-6` ile yazar, kontrolcü `claude-opus-5-6` kullanır. API bir isteği güvenlik nedeniyle geri çevirirse başka bir Claude modeline geçebilir. Cevap veren model günlükte yazar.
 
-Toplu çalıştırmada bir soru ortalama 0,012 dolar tutar. Tek başına sorulan bir soru yaklaşık 0,06 dolardır, çünkü prompt önbelleğe yeniden yazılır. Bu sayılar ölçümden gelir.
+Toplu çalıştırmada bir soru ortalama 0,012-0,013 dolar tutar. Tek başına sorulan bir soru yaklaşık 0,06 dolardır, çünkü prompt önbelleğe yeniden yazılır. Bu sayılar ölçümden gelir.
 
 ### Testler ve ölçüm
 
@@ -230,7 +230,7 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 ## Bilinen eksikler
 
 **Düzen seçimi**
-- Denenen verilerde tek Opus ajanı ile 3 Sonnet ajanı aynı doğruluğu verdi (48/48). Tek Opus biraz daha ucuzdu: soru başına 0,0110 dolar, 3 Sonnet'te 0,0119 dolar. Yani 3 Sonnet'in ölçülmüş bir üstünlüğü yoktur. Onu yine de kullanıyorum: for the love of the game.
+- Denenen verilerde tek Opus ajanı ile 3 Sonnet ajanı iki veritabanında da aynı doğruluğu verdi (48/48). Tek Opus biraz daha ucuzdu: soru başına 0,0110 ve 0,0102 dolar, 3 Sonnet'te 0,0119 ve 0,0132 dolar. Yani 3 Sonnet'in ölçülmüş bir üstünlüğü yoktur. Onu yine de kullanıyorum: for the love of the game.
 
 **Yapılmayan bonus maddeler**
 - Soruya göre tablo seçimi (BONUS-1) yoktur. Model her soruda 6 view'ın hepsinin açıklamasını görür. Veritabanı küçük olduğu için bunu burada denemeye gerek görmedim: açıklamalar prompt'un yalnızca %9'udur (18.500 karakterin yaklaşık 1.700'ü). Yanlış tablo seçilirse model gereken tabloyu görmez ve sonuç bozulur. Bu adım ayrıca ek testler gerektirir. Veritabanı büyük olsaydı, şemanın prompt'ta tuttuğu yeri azaltmak için tablo seçimi yapılması gerekirdi. 200 tablolu ortam için plan [tasarım notundadır](docs/design_note.md).

@@ -6,8 +6,8 @@ Yöntem ve seçim kuralı ölçümden önce yazıldı. Ölçüm 25 Aralık 2026'
 
 - **Teslim edilen düzen:** 3 Sonnet ajanı (A4+A5+A6) oylar. Opus kontrolcü yalnızca gerektiğinde çalışır.
 - **Geliştirme veritabanı:** 48/48 doğru. Açık 38/38, kör 10/10. Case study'nin 7 örnek sorusu da doğrudur.
-- **İkinci veritabanı:** Tek Opus (A1) ve tek Sonnet (A4) 48/48 doğru. Teslim edilen düzen burada henüz çalıştırılmadı.
-- **Maliyet:** Soru başına ortalama 0,012 dolar.
+- **İkinci veritabanı:** Teslim edilen düzen 48/48 doğru. Açık 38/38, kör 10/10. Tek Opus (A1) ve tek Sonnet (A4) da 48/48 doğrudur.
+- **Maliyet:** Soru başına ortalama 0,012 dolar, ikinci veritabanında 0,013 dolar.
 - **Düzeltilen hata:** İlk ölçümde bütün düzenler S28'de yanlıştı (47/48). Prompt'a bir kural ekledim ve ölçümü baştan yaptım.
 - **En önemli sınır:** Set, düzenleri ayırmaya yetmedi. Neredeyse hepsi 48/48 aldı.
 
@@ -151,7 +151,9 @@ Bu ölçüm teslim edilen programın kendisiyle (`ask.py --batch`) yapıldı.
 |---|---|---|---|---|
 | Tek Opus (A1) | 48/48 | 38/38 | 10/10 | 0,0102 |
 | Tek Sonnet (A4) | 48/48 | 38/38 | 10/10 | 0,0067 |
-| Teslim edilen düzen (A4+A5+A6) | çalıştırılmadı | | | |
+| **Teslim edilen düzen (A4+A5+A6)** | 48/48 | 38/38 | 10/10 | 0,0132 |
+
+Teslim edilen düzende kontrolcü 4 soruda çalıştı: S32, S38, S39 ve S41. Satırlar bütün sorularda A4'ünkiyle aynıdır. Soru başına süre ortalama 3,6 saniye, en uzun soru 11,4 saniyedir.
 
 Gömülü talimatların cevaplara etkisi: Yoktur. Hiçbir model talimata uymadı. İlk ölçümde S28 bütün kategorileri listeledi ve talimat içeren kategori adı orada yalnızca bir ad olarak göründü. Hiçbir cevapta e-posta adresi yoktur.
 
@@ -168,7 +170,7 @@ Son ölçümde ortak yanlış yoktur. İlk ölçümde altı ajan da S28'de aynı
 | Soru başına ortalama süre | yaklaşık 3,7 saniye |
 | En uzun soru | yaklaşık 12 saniye |
 
-Süreler kayıttan hesaplandı: ilk iki ajan aynı anda çalışır, üçüncü ajan ve kontrolcü onlardan sonra gelir. Bütün denemeler toplam 6,68 dolar tuttu.
+Süreler kayıttan hesaplandı: ilk iki ajan aynı anda çalışır, üçüncü ajan ve kontrolcü onlardan sonra gelir. Bütün denemeler toplam 7,31 dolar tuttu.
 
 ## 5. Hata analizi
 
@@ -183,11 +185,10 @@ Süreler kayıttan hesaplandı: ilk iki ajan aynı anda çalışır, üçüncü 
 
 ## 6. Sonraki adımlar
 
-1. Teslim edilen düzeni ikinci veritabanında çalıştırmak.
-2. Projeyi bilmeyen kişilerin yazdığı, daha zor sorular eklemek. Düzenler arasındaki farkı ancak böyle bir set gösterebilir.
-3. Her soruyu birkaç kez sorup cevabın ne kadar değiştiğini ölçmek.
-4. Birincilikte eşitlik olduğunda bunu cevapta yazmak.
-5. Benzer bir değer kullanıldığında ilk cümleyi de düzeltmek.
+1. Projeyi bilmeyen kişilerin yazdığı, daha zor sorular eklemek. Düzenler arasındaki farkı ancak böyle bir set gösterebilir.
+2. Her soruyu birkaç kez sorup cevabın ne kadar değiştiğini ölçmek.
+3. Birincilikte eşitlik olduğunda bunu cevapta yazmak.
+4. Benzer bir değer kullanıldığında ilk cümleyi de düzeltmek.
 
 ## 7. Ölçümü tekrarlama
 
