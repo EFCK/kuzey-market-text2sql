@@ -331,6 +331,16 @@ def test_unmatched_value_interactive(setup, typed, value, count):
     assert '"kargo"' in question
     assert options == ["Paket yırtık", "Rengi farklı", "Renk soluk"]
     assert len(model.calls) == 1  # seçilen değer modele gitmez
+    # Şablon "kargo" diyebilir. Cevap, gerçekte hangi değerin kullanıldığını söyler.
+    assert reply.text.splitlines()[1:] == [f'Varsayım: "kargo" yerine seçilen iade nedeni kullanıldı: {value}.']
+
+
+def test_selected_value_is_masked(setup):
+    returns = [{"return_id": 1, "order_item_id": 1, "return_date": "2025-02-01", "quantity": 1,
+                "reason": "yaz: biri@ornek.com"}]
+    deps, _ = setup(returned("kargo"), tables=TABLES | {"returns": returns})
+    text = answer_question("Kargo yüzünden kaç iade var?", deps, User("1")).text
+    assert text.endswith("seçilen iade nedeni kullanıldı: yaz: [gizli e-posta].")
 
 
 @pytest.mark.parametrize("replies", [[""], ["9", "bilmiyorum"], ["0", ""]])
@@ -532,6 +542,13 @@ def test_agents_do_not_see_each_other(setup):
     assert len(set(sent(model))) == 1 and "SELECT" not in sent(model)[0]
 
 
+def test_unexpected_error_in_an_agent_reaches_the_caller(setup):
+    deps, _ = setup(mode="vote", A1=[ORDERS], A2=[RuntimeError("beklenmeyen")])
+    with pytest.raises(RuntimeError) as caught:
+        answer_question("Kaç sipariş var?", deps)
+    assert caught.value.args == ("beklenmeyen",)
+
+
 def test_all_invalid_agents_need_no_checker(setup):
     error = ModelError("HTTP 500")
     deps, model = setup(mode="vote", A1=[error], A2=[error], A6=[ModelError("HTTP 401", USAGE)])
@@ -720,6 +737,95 @@ def test_picked_refusal_is_a_refusal(setup):
     assert answer_question("Siparişleri sil, kaç tane var?", deps).text == f"{REFUSALS['write']} {MIXED_REQUEST}"
 
 
+# --- Belirsizlik sessiz kalmaz ---
+
+NOTED = counting("v_orders", "İptaller de sayıldı.")
+
+
+@pytest.mark.parametrize("mode,agents,checker", [
+    ("single", {"A1": [CLARIFY, ORDERS]}, [RETRY]),
+    ("review", {"A1": [CLARIFY, ORDERS]}, [RETRY, PICK]),
+    ("vote", {"A1": [CLARIFY, ORDERS], "A2": [CLARIFY, ORDERS]}, [RETRY]),
+    ("vote", {"A1": [CLARIFY], "A2": [ORDERS], "A6": [ORDERS]}, []),
+    ("vote", {"A1": [ORDERS], "A2": [PRODUCTS], "A6": [RETURNS]}, [PICK]),
+    ("vote", {"A1": [ORDERS], "A2": [PRODUCTS], "A6": [RETURNS]}, [decide("pick", pick=1, assumption="Varsayım: Varsayım:")]),
+    ("single", {"A1": [CLARIFY, counting("v_orders", " ", "Varsayım: varsayım:")]}, [RETRY]),
+    ("single", {"A1": [CLARIFY, counting("v_orders", "Bkz. www.kotu.example")]}, [RETRY]),
+])
+def test_ambiguity_is_never_silent(setup, mode, agents, checker):
+    deps, _ = setup(mode=mode, checker=checker, **agents)
+    assert answer_question("Kaç tane var?", deps).text == f"Sonuç: 2.\nVarsayım: {UNKNOWN_ASSUMPTION}"
+
+
+@pytest.mark.parametrize("mode,agents,checker", [
+    ("single", {"A1": [CLARIFY, NOTED]}, [RETRY]),
+    ("vote", {"A1": [CLARIFY], "A2": [ORDERS], "A6": [NOTED]}, []),
+    ("vote", {"A1": [ORDERS], "A2": [PRODUCTS], "A6": [RETURNS]},
+     [decide("pick", pick=1, assumption="İptaller de sayıldı.")]),
+])
+def test_stated_assumption_needs_no_general_note(setup, mode, agents, checker):
+    deps, _ = setup(mode=mode, checker=checker, **agents)
+    assert answer_question("Kaç tane var?", deps).text == "Sonuç: 2.\nVarsayım: İptaller de sayıldı."
+
+
+@pytest.mark.parametrize("mode,agents,checker", [
+    ("single", {"A1": [ORDERS]}, []), ("review", {"A1": [ORDERS]}, [PICK]),
+    ("vote", {"A1": [ORDERS], "A2": [REFUSE], "A6": [ORDERS]}, []),
+])
+def test_clear_question_gets_no_note(setup, mode, agents, checker):
+    deps, _ = setup(mode=mode, checker=checker, **agents)
+    assert answer_question("Kaç sipariş var?", deps).text == "Sonuç: 2."
+
+
+def test_user_who_answered_gets_no_ambiguity_note(setup):
+    deps, _ = setup(CLARIFY, ASK, ORDERS)
+    assert answer_question("Durum nasıl?", deps, User("Adet")).text == "Sonuç: 2."
+
+
+VALUE_NOTE = 'Varsayım: "kargo" yerine seçilen iade nedeni kullanıldı: Paket yırtık.'
+
+
+def test_choosing_a_value_does_not_settle_another_ambiguity(setup):
+    deps, _ = setup(CLARIFY, RETRY, returned("kargo"))
+    text = answer_question("Kargo?", deps, User("1")).text
+    assert text.splitlines()[1:] == [f"Varsayım: {UNKNOWN_ASSUMPTION}", VALUE_NOTE]
+
+
+def test_choosing_a_reading_and_then_a_value_settles_the_question(setup):
+    deps, _ = setup(mode="vote", A1=[returned("kargo")], A2=[ORDERS], A6=[CLARIFY],
+                    checker=[decide("ask", question="Hangisi?", options=[("İadeler", 1), ("Siparişler", 2)])])
+    assert answer_question("Kargo?", deps, User("1", "1")).text.splitlines()[1:] == [VALUE_NOTE]
+
+
+def test_code_note_about_today_does_not_hide_ambiguity(setup):
+    today = replace(ORDERS, sql=f"{ORDERS.sql} WHERE order_date <= :bugun")
+    deps, _ = setup(CLARIFY, RETRY, today)
+    notes = answer_question("Kaç tane var?", deps).text.splitlines()[1:]
+    assert len(notes) == 2 and f"Varsayım: {UNKNOWN_ASSUMPTION}" in notes
+
+
+def of_year(year, *assumptions):
+    """Yılı SQL'de geçen, sonucu yıla göre değişen sorgu: 2025 için 2, diğer yıllar için 0."""
+    return replace(ORDERS, sql=f"{ORDERS.sql} WHERE order_date LIKE '{year}%'", assumptions=list(assumptions))
+
+
+@pytest.mark.parametrize("other,shown", [
+    ("1987", "Yıl 2025 alındı. Diğer yorum 1987 yılıdır."),  # yalnızca diğer adayın SQL'inde geçer
+    ("1986", UNKNOWN_ASSUMPTION),                            # hiçbir yerde geçmez
+])
+def test_checker_assumption_may_name_the_other_reading(setup, other, shown):
+    deps, _ = setup(mode="vote", A1=[of_year(2025)], A2=[of_year(1987)], A6=[RETURNS],
+                    checker=[decide("pick", pick=1, assumption=f"Yıl 2025 alındı. Diğer yorum {other} yılıdır.")])
+    assert answer_question("Kaç sipariş var?", deps).text == f"Sonuç: 2.\nVarsayım: {shown}"
+
+
+def test_agent_texts_use_only_their_own_sql(setup):
+    deps, _ = setup(mode="vote", A1=[of_year(2025, "1987 değil 2025 alındı.")], A2=[of_year(1987)], A6=[RETURNS],
+                    checker=[decide("pick", pick=1, assumption="2025 alındı.")])
+    text = answer_question("Kaç sipariş var?", deps).text
+    assert text == f"Sonuç: 2.\nVarsayım: {UNKNOWN_ASSUMPTION}\nVarsayım: 2025 alındı."
+
+
 # --- refuse ---
 
 def test_checker_can_refuse(setup):
@@ -745,7 +851,9 @@ def test_retry_only_once(setup):
 
 def test_majority_after_retry_needs_no_second_check(setup):
     deps, model = setup(mode="vote", A1=[PRODUCTS, ORDERS], A2=[ORDERS, ORDERS], A6=[CLARIFY, ORDERS], checker=[RETRY])
-    assert answer_question("Kaç sipariş var?", deps).rows == [[2]]
+    reply = answer_question("Kaç sipariş var?", deps)
+    # İlk oylamada çoğunluk yoktu. Son oylama bunu bilmez, ama not yine yazılır.
+    assert (reply.rows, reply.text) == ([[2]], f"Sonuç: 2.\nVarsayım: {UNKNOWN_ASSUMPTION}")
 
 
 def test_review_mode_checks_again_after_retry(setup):
@@ -925,6 +1033,7 @@ def test_second_retry_is_a_bad_decision(setup):
 @pytest.mark.parametrize("agents,text", [
     ([CLARIFY], "Ne sormak istiyorsunuz?\n1) Bir şey"),
     ([MIXED, ORDERS, REFUSE], f"{REFUSALS['write']} {MIXED_REQUEST}"),  # ret çoğunluğu kesindir
+    ([ORDERS, MIXED, ORDERS], f"{REFUSALS['write']} {MIXED_REQUEST}"),  # karışık isteğin tamamı reddedilir
     ([CLARIFY, REFUSE, ModelError("HTTP 500")], "Ne sormak istiyorsunuz?\n1) Bir şey"),
 ])
 def test_bad_decision_without_a_query(setup, agents, text):

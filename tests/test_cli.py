@@ -373,6 +373,14 @@ def test_log_has_no_rows(batch):
     assert not any(part in text for part in ("gizli", "SELECT", QUESTION, FAILED))
 
 
+def test_unexpected_agent_error_shows_no_other_answer(db, capsys):
+    model = FakeModel({"A1": [COUNT], "A2": [RuntimeError("gizli metin")]})
+    assert cli.main(["--db", str(db), "--question", QUESTION, "--mode", "vote"], model) == 1
+    out, err = capsys.readouterr()
+    assert out == f"{FAILED}\n"
+    assert "RuntimeError" in err and not any(part in err for part in ("gizli", "SELECT", "sipariş verildi", "Traceback"))
+
+
 def test_log_does_not_invent_cost(batch):
     """Beklenmeyen hatada harcanan token bilinmez. Günlük bunu 0 olarak yazmaz."""
     batch(items(1), RuntimeError("beklenmeyen"))

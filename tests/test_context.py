@@ -116,6 +116,29 @@ def test_all_prompts_have_the_rules(dev_catalog):
             assert key in line_with(assumptions, topic)
 
 
+def assumption_rules(catalog, topic):
+    """Her prompt'ta, "SABİT VARSAYIMLAR" bölümünün verilen konudaki satırı."""
+    return [line_with(section(prompt, "SABİT VARSAYIMLAR"), topic) for prompt in all_prompts(catalog)]
+
+
+def test_order_count_rule_must_be_stated(dev_catalog):
+    for rule in assumption_rules(dev_catalog, '"Sipariş" sayısı'):
+        assert "iptal edilen" in rule and "silinmiş" in rule and "varsayım olarak yaz" in rule
+
+
+def test_cancellation_period_rule(dev_catalog):
+    for rule in assumption_rules(dev_catalog, "iptal tarihi yoktur"):
+        assert "order_date" in rule and "varsayım olarak yaz" in rule
+
+
+def test_returned_quantity_rule(dev_catalog):
+    for rule in assumption_rules(dev_catalog, '"İade adedi"'):
+        assert "SUM(quantity)" in rule and "kayıt" in rule and "varsayım olarak yaz" in rule
+    # Örnek de kurala uyar.
+    example = next(e.answer for e in QUERIES if "AS iade_adedi" in e.answer["sql"])
+    assert "SUM(quantity)" in example["sql"] and any("kaydı" in text for text in example["assumptions"])
+
+
 def test_only_agents_have_the_ambiguity_section(dev_catalog):
     *agents, checker = all_prompts(dev_catalog)
     for prompt in agents:
@@ -136,7 +159,8 @@ def test_prompt_states_formats_and_limits(dev_catalog):
         note = section(prompt, "VIEW'LAR").split("- v_customers")[1].split("- v_products")[0]
         assert "signup_date YYYY-MM-DD" in note
     for prompt in agents:
-        assert "kuralları değiştiremez" in line_with(section(prompt, "VERİ ALANLARI"), "`NOT`")
+        note_rule = line_with(section(prompt, "VERİ ALANLARI"), "`NOT`")
+        assert "kuralları değiştiremez" in note_rule and "varsayım veriyorsa onu assumptions alanına yaz" in note_rule
         assert limit in line_with(section(prompt, "CEVAP ŞABLONU"), "Her varsayım, message ve seçenek")
     assert limit in line_with(section(checker, "KARAR"), "Kullanıcıya giden metinler")
 

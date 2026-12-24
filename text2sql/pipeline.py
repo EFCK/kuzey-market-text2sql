@@ -13,11 +13,12 @@ from text2sql.answer import UNKNOWN_ASSUMPTION
 from text2sql.config import AGENTS, LIMITS, SINGLE_AGENT, VOTE_AGENTS, AgentSpec
 from text2sql.context import checker_prompt, data_field, question_message
 from text2sql.database import QueryError
-from text2sql.guards import InputError, clean_question, mask_emails, one_line, refusal_text, text_sources
+from text2sql.guards import InputError, clean_question, mask_emails, one_line, refusal_text
 from text2sql.llm import CheckerDecision, ModelError, Usage
-from text2sql.reply import FAILED, Reply, clarification, clarification_text, make_reply, not_found
+from text2sql.reply import (FAILED, Reply, checked_assumption, clarification, clarification_text, make_reply, not_found,
+                            checker_sources)
 from text2sql.text import fold
-from text2sql.voting import Vote, vote
+from text2sql.voting import Vote, representative, vote
 
 AskUser = Callable[[str, list[str]], str]
 
@@ -131,10 +132,12 @@ def is_usable(decision: CheckerDecision, voted: Vote, can_retry: bool) -> bool:
 def fallback_decision(voted: Vote) -> CheckerDecision:
     """Kontrolcüden karar gelmezse: en kalabalık sorgu grubu, eşitlikte ilk ajanınki. Belirsizlik cevapta yazılır.
 
-    Ret çoğunluğu varsa ya da hiç sorgu yoksa ajanların ret ya da netleştirme cevabı kullanılır.
+    Karışık istek gören bir ajan varsa mesajın tamamı reddedilir. Ret çoğunluğu varsa ya da hiç sorgu yoksa
+    ajanların ret ya da netleştirme cevabı kullanılır.
     """
     wanted = "refuse" if voted.kind == "refuse" else "query"
-    groups = [group for group in voted.groups if group[0].answer.type == wanted] or voted.groups
+    groups = ([group for group in voted.groups if representative(group).answer.mixed_request]
+              or [group for group in voted.groups if group[0].answer.type == wanted] or voted.groups)
     number = voted.groups.index(max(groups, key=len)) + 1
     return CheckerDecision("pick", pick=number, reason=None, question=None, options=[],
                            assumption=UNKNOWN_ASSUMPTION, refusal_reason=None)
@@ -194,6 +197,7 @@ def _choose_missing_values(candidate: Candidate, question: str, deps: Deps, user
         if choice is None:
             continue
         candidate.matches[name] = [values[choice]]
+        candidate.selected.add(name)
         try:
             execute_answer(candidate, deps)
         except QueryError as error:
@@ -217,10 +221,8 @@ def _ask(question: str, decision: CheckerDecision, shown: list[Candidate], deps:
         return candidate if candidate and candidate.answer.type == "query" else None
 
     options = [option for option in decision.options if one_line(option.label)]
-    # Seçenek, çalışmış bir SQL'i anlatır. Bu yüzden o SQL'lerdeki sayılar da kaynaktır.
-    ready_sql = " ".join(candidate.answer.sql for candidate in shown if candidate.result)
     asked, labels = clarification(decision.question, [option.label for option in options],
-                                  text_sources(question, ready_sql, deps.today, deps.catalog))
+                                  checker_sources(question, shown, deps))
     reply = user.ask(asked, labels) if user.can_be_asked() else ""
     # Uzunluk sınırı ilk soruya ve cevaba ayrı uygulanır: kodun eklediği metin kullanıcının hatası değildir.
     if len(reply) > LIMITS.question_chars:
@@ -249,20 +251,30 @@ def _panel(deps: Deps) -> list[AgentSpec]:
     return [AGENTS[name] for name in deps.agents or names]
 
 
-def _run_round(question: str, deps: Deps, user_present: bool,
-               usages: list[Usage]) -> tuple[list[Candidate], Vote, CheckerDecision | None]:
-    """Ajanlar, oylama ve gerekiyorsa kontrolcü. Kontrolcü gerekmediyse karar None'dır."""
+@dataclass(frozen=True)
+class _Round:
+    candidates: list[Candidate]
+    voted: Vote
+    decision: CheckerDecision | None  # kontrolcü gerekmediyse None
+    ambiguous: bool  # herhangi bir oylamada bir ajan netleştirme istedi ya da çoğunluk çıkmadı
+
+
+def _run_round(question: str, deps: Deps, user_present: bool, usages: list[Usage]) -> _Round:
+    """Ajanlar, oylama ve gerekiyorsa kontrolcü."""
     candidates = run_panel(_panel(deps), question, deps, user_present)
     retries = LIMITS.checker_retries
+    ambiguous = False
     while True:
         usages += [usage for candidate in candidates for usage in candidate.usages]
         voted = vote(candidates)
+        # Geri göndermeden sonraki oylama önceki belirsizliği bilmez, bu yüzden burada hatırlanır.
+        ambiguous |= voted.kind == "none" or any(candidate.answer.type == "clarify" for candidate in voted.shown)
         if not needs_checker(deps.mode, voted):
-            return candidates, voted, None
+            return _Round(candidates, voted, None, ambiguous)
         can_retry = retries > 0 and any(map(_can_fix, candidates))
         decision = _decide(question, voted, deps, user_present, can_retry, usages)
         if decision.decision != "retry":
-            return candidates, voted, decision
+            return _Round(candidates, voted, decision, ambiguous)
         retries -= 1
         candidates = _run_again(candidates, question, deps, user_present, decision.reason)
 
@@ -277,9 +289,10 @@ def answer_question(question: str, deps: Deps, ask_user: AskUser | None = None) 
         return Reply("invalid_input", None, None, str(error), usages)
     while True:  # her yeni tur kullanıcıya bir soru harcar, bu yüzden döngü sınırlıdır
         # Soru hakkı bitince modellere "kullanıcı yok" denir. Böylece soru sormak yerine varsayım yazarlar.
-        candidates, voted, decision = _run_round(question, deps, user.can_be_asked(), usages)
+        current = _run_round(question, deps, user.can_be_asked(), usages)
+        voted, decision, ambiguous = current.voted, current.decision, current.ambiguous
         if not voted.groups:
-            errors = dict.fromkeys(candidate.error for candidate in candidates)
+            errors = dict.fromkeys(candidate.error for candidate in current.candidates)
             return Reply("failed", None, None, FAILED, usages, "; ".join(errors))
         mixed = _has_mixed_request(voted)
         candidate, assumption = voted.winner, None
@@ -295,5 +308,7 @@ def answer_question(question: str, deps: Deps, ask_user: AskUser | None = None) 
                 question = step.question
                 continue
             candidate, assumption = step.candidate, step.assumption
+            ambiguous = assumption is not None  # kullanıcı seçtiyse soru artık belirsiz değildir
+        assumption = checked_assumption(assumption, checker_sources(question, voted.shown, deps))
         _choose_missing_values(candidate, question, deps, user)
-        return make_reply(question, candidate, deps, usages, assumption, mixed)
+        return make_reply(question, candidate, deps, usages, assumption, mixed, ambiguous)

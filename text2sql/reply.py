@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from text2sql.agent import Candidate, Deps, used_placeholders
-from text2sql.answer import format_value, render
+from text2sql.answer import UNKNOWN_ASSUMPTION, clean_note, format_value, render
 from text2sql.config import LIMITS
 from text2sql.guards import check_text, mask_emails, one_line, refusal_text, text_sources
 from text2sql.llm import AgentAnswer, Usage
@@ -30,6 +30,17 @@ def _sources(question: str, answer: AgentAnswer, deps: Deps) -> str:
     """Model metnindeki sayıların kaynağı. Ret ve netleştirme cevabındaki SQL çalışmaz, bu yüzden kaynak sayılmaz."""
     sql = answer.sql if answer.type == "query" else ""
     return text_sources(question, sql, deps.today, deps.catalog)
+
+
+def checker_sources(question: str, shown: list[Candidate], deps: Deps) -> str:
+    """Kontrolcünün metinlerindeki sayıların kaynağı. O bütün adayları görür ve diğer yorumu da yazar."""
+    return " ".join(_sources(question, candidate.answer, deps) for candidate in shown)
+
+
+def checked_assumption(text: str | None, sources: str) -> str:
+    """Kontrolden geçmeyen varsayımın yerine genel cümle yazılır. Boş metin boş kalır."""
+    text = clean_note(text or "")
+    return text if check_text(text, sources, LIMITS.template_chars) else UNKNOWN_ASSUMPTION
 
 
 def clarification(asked: str, options: list[str], sources: str) -> tuple[str, list[str]]:
@@ -76,12 +87,14 @@ def _stored_values(value_filter: ValueFilter, deps: Deps) -> str:
 
 
 def _notes(candidate: Candidate, sources: str, deps: Deps) -> list[str]:
-    """Kodun yazdığı varsayımlar: birden çok eşleşen değer ve bugünün tarihi."""
+    """Kodun yazdığı varsayımlar: kullanıcının seçtiği değer, birden çok eşleşen değer ve bugünün tarihi."""
     notes = []
     for value_filter in candidate.answer.value_filters:
-        found = candidate.matches[value_filter.name]
-        if len(found) > 1:
-            notes.append(f"{_searched(value_filter, sources)} araması birden çok {COLUMN_LABELS[value_filter.column]} "
+        found, label = candidate.matches[value_filter.name], COLUMN_LABELS[value_filter.column]
+        if value_filter.name in candidate.selected:  # şablon hâlâ aranan sözü söyleyebilir
+            notes.append(f"{_searched(value_filter, sources)} yerine seçilen {label} kullanıldı: {found[0]}.")
+        elif len(found) > 1:
+            notes.append(f"{_searched(value_filter, sources)} araması birden çok {label} "
                          f"buldu, hepsi kullanıldı: {', '.join(found)}.")
     if "bugun" in used_placeholders(candidate.answer.sql):
         catalog = deps.catalog
@@ -94,10 +107,11 @@ def _notes(candidate: Candidate, sources: str, deps: Deps) -> list[str]:
 
 
 def make_reply(question: str, candidate: Candidate, deps: Deps, usages: list[Usage],
-               assumption: str | None = None, mixed: bool = False) -> Reply:
+               assumption: str = "", mixed: bool = False, ambiguous: bool = False) -> Reply:
     """Seçilen adayı kullanıcının göreceği cevaba çevirir. `usages`, bu soru için yapılan bütün çağrılardır.
 
-    `assumption`, adayın kendi varsayımlarına eklenir. `mixed`, herhangi bir ajan karışık istek gördüyse True olur.
+    `assumption`, adayın varsayımlarına eklenen ve kontrolden geçmiş varsayımdır. `mixed`, herhangi bir ajan karışık
+    istek gördüyse True olur. `ambiguous` True ise ve hiçbir varsayım yazılmadıysa cevaba genel cümle eklenir.
     """
     answer = candidate.answer
     if candidate.error:
@@ -111,8 +125,10 @@ def make_reply(question: str, candidate: Candidate, deps: Deps, usages: list[Usa
         text = f"{not_found(candidate, question, deps)} {_stored_values(candidate.missing, deps)}"
         return Reply("not_found", None, None, mask_emails(text), usages)
     sources = _sources(question, answer, deps)
-    assumptions = [*answer.assumptions, assumption or ""]
-    text = render(answer.answer_template or "", answer.columns, candidate.result, assumptions, sources,
-                  _notes(candidate, sources, deps))
+    # Kodun notları sayılmaz: seçilen değer ve bugünün tarihi, sorunun hangi yorumla cevaplandığını söylemez.
+    if ambiguous and not assumption and not any(map(clean_note, answer.assumptions)):
+        assumption = UNKNOWN_ASSUMPTION
+    text = render(answer.answer_template or "", answer.columns, candidate.result, answer.assumptions, sources,
+                  [assumption, *_notes(candidate, sources, deps)])
     rows = [[mask_emails(value) for value in row] for row in candidate.result.rows]
     return Reply("query", candidate.sql, rows, text, usages)

@@ -15,7 +15,7 @@ UNKNOWN_ASSUMPTION = "Soru birden fazla şekilde yorumlanabilir. Kullanılan yor
 _MONTHS = "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık".split()
 _TURKISH_SEPARATORS = str.maketrans(",.", ".,")  # 1,234.5 -> 1.234,5
 _SLOT = re.compile(r"\{([^{}]*)\}")
-_PREFIX = re.compile(r"^varsay[ıiİI]m:", re.IGNORECASE)
+_PREFIX = re.compile(r"^(?:varsay[ıiİI]m:\s*)+", re.IGNORECASE)
 _NAME_CHARS = 60  # başlık olarak gösterilen SQL sütun adının en fazla uzunluğu
 
 
@@ -128,7 +128,7 @@ def _body(template: str, columns: list[ColumnFormat], result: QueryResult, sourc
     return lines
 
 
-def _clean_note(text: str) -> str:
+def clean_note(text: str) -> str:
     """Tek satır yapar. Baştaki "Varsayım:" silinir, onu kod ekler."""
     return _PREFIX.sub("", one_line(text)).strip()
 
@@ -143,9 +143,9 @@ def render(template: str, columns: list[ColumnFormat], result: QueryResult,
     empty = not result.rows or (len(result.rows) == 1 and all(value is None for value in result.rows[0]))
     lines = [NOT_FOUND] if empty else _body(template, columns, result, sources)
 
-    checked = [_clean_note(text) for text in assumptions]
+    checked = [clean_note(text) for text in assumptions]
     # Geri çevrilen varsayımın yerine genel cümle yazılır, böylece varsayım sessizce kaybolmaz.
     checked = [text if _safe(text, sources) else UNKNOWN_ASSUMPTION for text in checked if text]
-    written = [text for text in map(_clean_note, notes) if text]
+    written = [text for text in map(clean_note, notes) if text]
     lines += [f"Varsayım: {text}" for text in dict.fromkeys(checked + written)]
     return mask_emails("\n".join(lines))

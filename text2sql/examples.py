@@ -63,7 +63,8 @@ EXAMPLES = [
         value_filters=[{"name": "deger1", "column": "reason", "roots": ["renk", "reng"]}],
         answer_template="2025'in ilk üç ayında bu nedenle {iade_adedi} adet ürün iade edildi.",
         columns=[_column("iade_adedi", "İade adedi", "adet")],
-        assumptions=["Dönem, siparişin değil iadenin tarihine göre alındı."],
+        assumptions=["Dönem, siparişin değil iadenin tarihine göre alındı.",
+                     "İade adedi, iade kaydı sayısı değil, iade edilen ürün sayısıdır."],
     )),
     # Kategori ağacı, ürün adında arama ve satıştaki ürün.
     Example("Bahçe kategorisinde satışta olan saksıların liste fiyatları nedir?", _answer(

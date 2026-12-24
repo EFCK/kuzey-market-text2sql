@@ -9,7 +9,7 @@ from fakes import agent_answer
 
 from text2sql.agent import Candidate
 from text2sql.database import QueryResult
-from text2sql.pipeline import needs_more_agents
+from text2sql.pipeline import fallback_decision, needs_more_agents
 from text2sql.values import ValueFilter
 from text2sql.voting import representative, same_result, vote
 
@@ -182,6 +182,16 @@ def test_clarify_majority():
     assert (voted.kind, voted.winner.agent_id) == ("clarify", "A2")
 
 
+@pytest.mark.parametrize("candidates,pick", [
+    ([found("A1", 1), refused("A2"), refused("A3"), refused("A4", "override", mixed=True)], 3),
+    ([found("A1", 1), refused("A2"), refused("A6")], 2),
+    ([clarify("A1"), clarify("A2"), found("A6", 1)], 2),
+])
+def test_fallback_order(candidates, pick):
+    """Kontrolcü yoksa: önce karışık istek, sonra ret çoğunluğu, sonra sorgu."""
+    assert fallback_decision(vote(candidates)).pick == pick
+
+
 # --- Erken durdurma ---
 
 VOTES = [lambda name: found(name, 1), lambda name: found(name, 2), lambda name: missing(name, "city"), clarify,
@@ -195,6 +205,7 @@ def outcome(voted):
 
 @pytest.mark.parametrize("panel", [3, 5])
 def test_early_stop_equals_full_vote(panel):
+    """Cevap türü ve sonuç aynıdır. Çalışmayan ajanın yazacağı varsayım ve karışık istek işareti ise görülmez."""
     stopped = 0
     for pattern in itertools.product(VOTES, repeat=panel):
         candidates = [make(f"A{number}") for number, make in enumerate(pattern, 1)]

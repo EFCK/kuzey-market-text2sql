@@ -38,6 +38,7 @@ class Candidate:
     result: QueryResult | None = None
     error: str | None = None            # teknik metin, kullanıcıya gösterilmez
     matches: dict[str, list[str]] = field(default_factory=dict)
+    selected: set[str] = field(default_factory=set)  # değerini kullanıcının seçtiği filtrelerin adları
     missing: ValueFilter | None = None  # değeri bulunamayan filtre, hata sayılmaz
     usages: list[Usage] = field(default_factory=list)
     fixes_used: int = 0
