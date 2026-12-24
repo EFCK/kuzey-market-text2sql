@@ -36,6 +36,9 @@ _LITERAL = re.compile(r"'(?:[^']|'')*'")
 _VALUE_LIST = re.compile(r"\bIN\s*\(\s*:deger\d+(?:\s*,\s*:deger\d+)*\s*\)", re.IGNORECASE)
 # `\s*+` geri dönmez. `\s*` olsaydı uzun bir boşluk her noktasından yeniden taranırdı.
 _REDEFINED_VIEW = re.compile(r"\bv_\w+\s*+(?:\([^()]*\))?\s*\bAS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(", re.IGNORECASE)
+# Değeri `:degerN` ile aranan bir sütunun sabit metinle karşılaştırılması. `'x'` boş olmayan her metnin yerini tutar.
+_FIXED_VALUE = re.compile(r"(?:\b(\w+)\s*\.\s*)?\b(city|coupon_code|reason|name|parent_name|root_name)\b[\s)]*"
+                          r"(?:==?|<>|!=|\bWHEN|\bIS(?:\s+NOT)?|\b(?:NOT\s+)?(?:LIKE|IN\s*\())\s*'x'", re.IGNORECASE)
 
 
 class InputError(Exception):
@@ -95,6 +98,26 @@ def check_sql(sql: str, names: set[str]) -> str | None:
         return f"Tanımsız yer tutucu: {', '.join(sorted(unknown))}. Her biri value_filters içinde olmalı."
     # Derlenen SQL, çalışacak SQL'in aynısıdır. Yalnızca yer tutucuların yerine boş metin konur.
     return _compile_error(PLACEHOLDER.sub(lambda m: "''" if m[0][0] == ":" else m[0], sql))
+
+
+def check_fixed_values(sql: str) -> str | None:
+    """`city = 'Istanbul'` gibi bir koşul varsa modele gidecek mesajı döndürür. Yanlış yazılmış değer sessizce 0 verir.
+
+    Yalnızca modelin SQL'i için geçerlidir: elle yazılan referanslar (eval/) değerin tam yazımını bilir.
+    """
+    def simplify(match: re.Match) -> str:
+        if match[0][0] == "'":
+            return "'x'" if len(match[0]) > 2 else "''"
+        return match[0].replace('"', " ").replace("'", " ")
+
+    text = PLACEHOLDER.sub(simplify, sql).lower()
+    # `name` ürünün de sütunudur. Önünde kategorinin adı varsa ya da hiç ad yoksa kategori adı sayılır.
+    categories = {"", "v_categories", *re.findall(r"\bv_categories\s+(?:as\s+)?(\w+)", text)}
+    for table, column in _FIXED_VALUE.findall(text):
+        if column != "name" or ("v_categories" in text and table in categories):
+            return ("Şehir, kupon, iade nedeni ve kategori adı sabit metinle karşılaştırılamaz. `sütun IN (:deger1)` yaz "
+                    "ve kökleri value_filters içine koy. Ürün adını name_key ile ara.")
+    return None
 
 
 def _compile_error(sql: str) -> str | None:

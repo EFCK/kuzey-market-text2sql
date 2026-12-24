@@ -115,6 +115,7 @@ def test_stops_after_two_fixes(setup):
     (agent_answer(sql=COUNT_SQL, value_filters=[ValueFilter("deger1", "reason", ["renk"])]), "deger1"),
     (agent_answer(sql=REASON_SQL, value_filters=[ValueFilter("deger1", "reason", ["renk"])] * 2), "deger1"),
     (returned("a", "b", "c", "d", "e", "f"), "en fazla 5"),
+    (agent_answer(sql="SELECT COUNT(*) AS n FROM v_customers WHERE city = 'Istanbul'"), "`sütun IN (:deger1)`"),
 ])
 def test_meaningless_output_is_corrected(setup, bad, error):
     deps, model = setup(bad, COUNT)

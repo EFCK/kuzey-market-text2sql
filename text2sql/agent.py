@@ -12,7 +12,7 @@ from pathlib import Path
 from text2sql.config import LIMITS, AgentSpec
 from text2sql.context import agent_prompt, data_field, question_message
 from text2sql.database import QueryError, QueryResult, execute, open_readonly
-from text2sql.guards import PLACEHOLDER, check_sql, one_line
+from text2sql.guards import PLACEHOLDER, check_fixed_values, check_sql, one_line
 from text2sql.llm import AgentAnswer, Model, ModelError, OutputError, Usage
 from text2sql.values import Catalog, ValueFilter, fill, resolve
 from text2sql.views import attach_views
@@ -66,7 +66,7 @@ def _find_problem(answer: AgentAnswer) -> str | None:
             return f"value_filters içinde {name} birden çok kez var. Her adın tek kaydı olmalı."
     if any(len(value_filter.roots) > LIMITS.search_roots for value_filter in answer.value_filters):
         return f"Bir filtrenin roots listesinde en fazla {LIMITS.search_roots} kök olabilir."
-    problem = check_sql(answer.sql, set(names))
+    problem = check_sql(answer.sql, set(names)) or check_fixed_values(answer.sql)
     unused = set(names) - used_placeholders(answer.sql)
     if not problem and unused:
         return f"value_filters içindeki {', '.join(sorted(unused))} SQL'de kullanılmıyor."

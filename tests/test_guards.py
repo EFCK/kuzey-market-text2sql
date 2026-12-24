@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from text2sql.guards import (InputError, check_sql, check_text, clean_question, mask_emails, printable,
+from text2sql.guards import (InputError, check_fixed_values, check_sql, check_text, clean_question, mask_emails, printable,
                              refusal_text, text_sources)
 
 TODAY = date(2026, 12, 24)
@@ -36,6 +36,35 @@ def test_bad_sql_returns_message(sql):
 ])
 def test_good_sql_passes(sql):
     assert check_sql(sql, {"deger1", "deger2"}) is None
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) FROM v_customers WHERE city = 'Istanbul'", "SELECT COUNT(*) FROM v_customers WHERE city <> 'Ankara'",
+    "SELECT COUNT(*) FROM v_customers c WHERE lower(c.\"city\") IN ('istanbul')",
+    "SELECT COUNT(*) FROM v_orders o WHERE o.coupon_code NOT IN ('KASIM20', 'YAZ10')",
+    "SELECT COUNT(*) FROM v_returns WHERE reason LIKE '%hasar%'", "SELECT COUNT(*) FROM v_returns WHERE reason IS 'Hasarlı'",
+    "SELECT CASE city WHEN 'Ankara' THEN 1 END AS n FROM v_customers",
+    "SELECT COUNT(*) FROM v_categories WHERE root_name = 'Bahçe'", "SELECT COUNT(*) FROM v_categories WHERE parent_name = 'Bahçe'",
+    "SELECT COUNT(*) FROM v_categories WHERE name = 'Bahçe'", "SELECT COUNT(*) FROM v_categories WHERE v_categories.name = 'Bahçe'",
+    "SELECT COUNT(*) FROM v_products p JOIN v_categories AS k USING (category_id) WHERE k.name == 'Bahçe'",
+])
+def test_fixed_text_for_a_searched_column_is_rejected(sql):
+    assert check_sql(sql, set()) is None  # SQL doğrudur, ama yanlış yazılmış bir değer sessizce 0 döndürür
+    assert ":deger1" in check_fixed_values(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) FROM v_orders WHERE coupon_code IS NOT NULL AND status = 'delivered'",
+    "SELECT COUNT(*) FROM v_orders WHERE coupon_code <> '' AND order_month = '2025-03'",
+    "SELECT COALESCE(city, 'Şehir yok') AS city, 'toplam' AS reason, COUNT(*) FROM v_customers GROUP BY city",
+    "SELECT CASE WHEN city IS NULL THEN 'Boş' WHEN city IN (:deger1) THEN 'Seçilen' ELSE 'Diğer' END AS grup FROM v_customers",
+    "SELECT COUNT(*) FROM v_products WHERE name LIKE '%Saksı%'", "SELECT COUNT(*) FROM v_products WHERE name = 'Saksı'",
+    "SELECT p.name FROM v_products p JOIN v_categories c USING (category_id) "
+    "WHERE p.name = 'Saksı' AND p.name_key LIKE '%saksi%' AND c.name IN (:deger1)",
+    "SELECT COUNT(*) AS \"city = 'x'\" FROM v_products WHERE name <> 'city = ''x'' '",
+])
+def test_other_fixed_text_is_allowed(sql):
+    assert check_sql(sql, {"deger1"}) is None and check_fixed_values(sql) is None
 
 
 def test_question_cleaning():
@@ -115,6 +144,7 @@ def test_adjacent_emails_are_all_masked(text, masked):
 @pytest.mark.parametrize("run", [
     lambda: mask_emails("a" * 100_000), lambda: mask_emails("a@b+" * 25_000),
     lambda: check_sql("SELECT 1 FROM v_orders" + " " * 100_000, set()),
+    lambda: check_fixed_values("SELECT city" + " )" * 50_000 + " a" * 50_000),
 ])
 def test_long_text_is_checked_quickly(run):
     started = time.monotonic()
