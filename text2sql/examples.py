@@ -109,7 +109,7 @@ EXAMPLES = [
                        {"name": "deger2", "column": "coupon_code", "roots": ["okul15"]}],
         answer_template="2025'teki kuponlu siparişlerde SONBAHAR30 ya da OKUL15 kullanım oranı: {oran}.",
         columns=[_column("oran", "Oran", "yuzde")],
-        assumptions=["İptal edilen siparişler de sayıldı."],
+        assumptions=["İptal edilen siparişler ve hesabı silinmiş müşterilerin siparişleri de sayıldı."],
     )),
     # Karşılaştırma: kararı şablon değil SQL verir.
     Example("Mayıs 2025 cirosu Nisan 2025 cirosundan yüksek mi?", _answer(

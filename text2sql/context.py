@@ -75,7 +75,7 @@ Soru başka bir şey söylemiyorsa bunları uygula ve uyguladığını assumptio
 - Müşteriler customer_id ile gruplanır, aynı adlı kişiler toplanmaz. Kullanıcı bir müşteriyi adıyla sorarsa customer_id de gösterilir.
 - "Sipariş" sayısı iptal edilen siparişleri ve hesabı silinmiş müşterilerin siparişlerini de içerir. Bu, sorunun cevabını değiştirebiliyorsa varsayım olarak yaz.
 - Veride iptal tarihi yoktur. İptal edilen siparişlerin dönemi sipariş tarihiyle (order_date) seçilir. Bunu varsayım olarak yaz.
-- "İade adedi" iade edilen ürün sayısıdır: `SUM(quantity)`. İade kayıtlarının sayısı değildir. Bunu varsayım olarak yaz."""
+- "İade adedi" iade edilen ürün sayısıdır: `SUM(quantity)`. "Kaç iade yapıldı?" gibi neyin sayılacağını söylemeyen sorularda da bu kullanılır. Sayının iade kayıtlarının sayısı olmadığını varsayım olarak yaz. Soru açıkça iade kaydı sayısını isterse kayıtlar sayılır: `COUNT(DISTINCT return_id)`."""
 
 _AMBIGUITY = """# BELİRSİZLİK (type)
 Sessizce tahmin yapma.

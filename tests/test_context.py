@@ -131,9 +131,17 @@ def test_cancellation_period_rule(dev_catalog):
         assert "order_date" in rule and "varsayım olarak yaz" in rule
 
 
+def test_order_count_example_states_the_whole_rule():
+    """Sipariş sayan örnek, sayıya giren iki grubu da söyler."""
+    example = next(e.answer for e in QUERIES if "coupon_code" in e.answer["sql"])
+    assert any("iptal edilen" in fold(text) and "silinmis" in fold(text) for text in example["assumptions"])
+
+
 def test_returned_quantity_rule(dev_catalog):
     for rule in assumption_rules(dev_catalog, '"İade adedi"'):
         assert "SUM(quantity)" in rule and "kayıt" in rule and "varsayım olarak yaz" in rule
+        # Ölçüsü söylenmeyen soru da bu kurala girer. Açıkça kayıt sayısı sorulursa kayıtlar sayılır.
+        assert '"Kaç iade yapıldı?"' in rule and "COUNT(DISTINCT return_id)" in rule.split("açıkça")[1]
     # Örnek de kurala uyar.
     example = next(e.answer for e in QUERIES if "AS iade_adedi" in e.answer["sql"])
     assert "SUM(quantity)" in example["sql"] and any("kaydı" in text for text in example["assumptions"])

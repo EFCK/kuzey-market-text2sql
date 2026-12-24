@@ -239,6 +239,7 @@ REQ-5 zorunludur: sistem sessizce tahmin yapamaz. Bu yüzden:
 | Hazır SQL'i olan bir seçenek | 6. adım. O SQL zaten çalışmıştır, sonucu gösterilir. Yeni model çağrısı yoktur |
 | SQL'i olmayan bir seçenek ya da kendi cümlesi | 0. adım. Cevap ilk soruya eklenir, aynı kontrollerden geçer ve ajanlar yeniden çalışır |
 | Kodun gösterdiği kayıtlı değerlerden biri (Bölüm 4) | 3. adım. Değer SQL'e yerleştirilir ve sorgu çalışır. Değer modele gitmez |
+| Listede olmayan bir ya da iki basamaklı bir numara | Seçim sayılmaz, hak varsa yeniden sorulur. 2023 gibi bir yıl ise olağan cevaptır |
 | Boş cevap ya da 2 soru hakkının bitmesi | Hazır SQL'i olan ilk seçenek kullanılır ve varsayım olarak yazılır. Böyle bir seçenek yoksa program netleştirme sorusuyla biter |
 
 - Terminal kontrolü hem girişe hem çıkışa bakar. Böylece otomatik test cevap beklerken takılmaz.
@@ -249,12 +250,13 @@ REQ-5 zorunludur: sistem sessizce tahmin yapamaz. Bu yüzden:
 - Kullanıcı açıkça son siparişi söylerse ("son siparişten önceki 1 ay") verideki son sipariş tarihi esas alınır.
 - `:bugun` kullanılan her cevaba kod, alınan tarihi ve verinin kapsadığı aralığı ekler. Örnek: "Kasım 2026'da 0 sipariş verildi. Varsayım: Bugünün tarihi 24 Aralık 2026 olarak alındı. Veri 1 Ocak 2025 ile 31 Aralık 2025 arasını kapsıyor." Kullanıcı sonucun neden 0 olduğunu böylece görür.
 - Belirli bir dönemin net cirosunda, o dönemde **verilen siparişlerin** iadeleri düşülür. `return_date` ayı esas alınmaz (DATA-6). Fark büyüktür: Mart için düşülen tutar sipariş ayına göre 58.044,90 TL, iade ayına göre 47.330,46 TL'dir. Case study hangi ayın esas alınacağını söylemez. Bu yüzden cevap seçilen yorumu ve diğer yorumu yazar. Tüm 2025 için iki yorum aynı sonucu verir.
-- "Kaç iade yapıldı?" gibi doğrudan iadeyi soran sorularda dönem `return_date` ile belirlenir.
+- "Kaç iade yapıldı?" gibi doğrudan iadeyi soran sorularda dönem `return_date` ile belirlenir. Neyin sayılacağı yazmıyorsa iade edilen ürün adedi sayılır ve cevap bunun iade kaydı sayısı olmadığını yazar.
 - "En çok satan" ifadesi adet olarak yorumlanır.
 - "En çok iade edilen kategori" ifadesinde ürünün doğrudan bağlı olduğu kategori ve iade adedi esas alınır. Dev verisinde sonuç Erkek Giyim'dir (150 adet). İade tutarına göre Ayakkabı, ana kategoriye göre Moda çıkar.
 - Ciroya göre müşteri sıralamasında silinmiş hesaplar da yer alır, çünkü BR-4 yalnızca müşteri sayımlarını sınırlar. Cevap bunu yazar.
 - Ada göre müşteri sorusunda sonuç `customer_id` ile ayrılır, aynı adlı kişiler toplanmaz. Siparişi olan 176 müşteri 81 ortak adı paylaşır.
-- "Kaç sipariş verildi?" sorusu iptal edilenleri de sayar (V4 ile uyumlu, DATA-7).
+- "Kaç sipariş verildi?" sorusu iptal edilenleri de sayar (V4 ile uyumlu, DATA-7). Hesabı silinmiş müşterilerin siparişleri de sayılır (BR-4).
+- Veride iptal tarihi yoktur. "Haziranda iptal edilen" sorusunda sipariş tarihi kullanılır ve cevap bunu yazar.
 
 ## 7. Oylama ve kontrolcü
 
