@@ -14,7 +14,8 @@ import sys
 import time
 import traceback
 import uuid
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import anthropic
@@ -39,19 +40,23 @@ KEY_HELP = """Anahtarınızı ANTHROPIC_API_KEY ortam değişkenine yazıp yenid
   Windows PowerShell:  $env:ANTHROPIC_API_KEY="anahtarınız\""""
 
 
+def today() -> date:
+    return datetime.now(TURKEY).date()
+
+
 class CliError(Exception):
     """Program devam edemez. Mesaj kullanıcıya gösterilir, çıkış kodu 2 olur."""
 
 
 # --- Ekran ---
 
-def _screen(text: str) -> str:
+def screen(text: str) -> str:
     """Gizli karakterleri siler. Sekme gibi boşluklar silinmez, tek boşluk olur: yoksa SQL'deki kelimeler birleşir."""
     return printable(re.sub(r"[^\S\n]", " ", text))
 
 
-def _warn(text: str) -> None:
-    print(_screen(text), file=sys.stderr)
+def warn(text: str) -> None:
+    print(screen(text), file=sys.stderr)
 
 
 def _has_terminal() -> bool:
@@ -60,7 +65,7 @@ def _has_terminal() -> bool:
 
 
 def _ask_user(question: str, options: list[str]) -> str:
-    print(_screen("\n".join([question, *(f"{number}) {option}" for number, option in enumerate(options, 1))])))
+    print(screen("\n".join([question, *(f"{number}) {option}" for number, option in enumerate(options, 1))])))
     try:
         return input("Cevabınız (boş bırakmak için Enter): ")
     except (EOFError, UnicodeDecodeError):  # Ctrl-D ya da okunamayan karakter
@@ -70,13 +75,13 @@ def _ask_user(question: str, options: list[str]) -> str:
 
 # --- Seçenekler ---
 
-class _Parser(argparse.ArgumentParser):
+class Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise CliError(f"Komut satırı seçenekleri hatalı: {message}\nKullanım:{USAGE}")
+        raise CliError(f"Komut satırı seçenekleri hatalı: {message}\nKullanım:{self.usage}")
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
-    parser = _Parser(prog="ask.py", usage=USAGE, description="Türkçe soruyu SQL'e çevirir, çalıştırır ve cevaplar.")
+    parser = Parser(prog="ask.py", usage=USAGE, description="Türkçe soruyu SQL'e çevirir, çalıştırır ve cevaplar.")
     parser.add_argument("--db", type=Path, required=True, help="SQLite veritabanı dosyası")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--question", help="tek soru")
@@ -97,7 +102,7 @@ def _same_file(first: Path, second: Path) -> bool:
         return os.path.realpath(first) == os.path.realpath(second)
 
 
-def _check_targets(args: argparse.Namespace) -> None:
+def check_targets(args: argparse.Namespace) -> None:
     """Programın yazacağı dosyalar, okuduğu dosyalar olamaz."""
     real_db = os.path.realpath(args.db)
     inputs = [args.db, *(Path(real_db + suffix) for suffix in SQLITE_SIDE_FILES)]
@@ -114,7 +119,7 @@ def _check_targets(args: argparse.Namespace) -> None:
 
 # --- Girdiler ---
 
-def _load_model() -> Model:
+def load_model() -> Model:
     """Kimlik bilgisi yoksa durur. SDK bunu ancak ilk istekte söyler, o zaman geç olur.
 
     Hangi kimlik bilgilerinin geçerli olduğuna SDK karar verir: anahtar, token, profil ya da özel başlık.
@@ -129,7 +134,7 @@ def _load_model() -> Model:
     return AnthropicModel()
 
 
-def _load_catalog(path: Path) -> Catalog:
+def load_catalog(path: Path) -> Catalog:
     try:
         return Catalog.load(path)
     except FileNotFoundError as error:
@@ -168,6 +173,10 @@ def _json_cell(value):
     return value
 
 
+def json_rows(rows: list | None) -> list | None:
+    return None if rows is None else [[_json_cell(value) for value in row] for row in rows]
+
+
 def _write_results(out: Path, results: list[dict]) -> None:
     """Önce geçici dosyaya yazar, sonra yerine taşır. Böylece sonuç dosyası hiçbir an yarım kalmaz."""
     out = Path(os.path.realpath(out))  # sembolik bağlantının kendisi değil, gösterdiği dosya değişir
@@ -200,19 +209,19 @@ def _write_log(question_id, mode: str, seconds: float, usages: list[Usage] | Non
         "output_tokens": sum(usage.output_tokens for usage in usages) if known else None,
         "cost_usd": round(sum(costs), 6) if known and None not in costs else None,
         "models": list(dict.fromkeys(usage.model for usage in usages or [])),
-        "error": _screen(error) if error else None,
+        "error": screen(error) if error else None,
     }
     try:
         LOG_PATH.parent.mkdir(exist_ok=True)
         with open(LOG_PATH, "ab") as file:
             file.write(_to_json(line) + b"\n")
     except OSError as problem:
-        _warn(f"Günlük yazılamadı: {LOG_PATH} ({problem.strerror})")
+        warn(f"Günlük yazılamadı: {LOG_PATH} ({problem.strerror})")
 
 
 # --- Çalıştırma ---
 
-def _answer(question_id, question, deps: Deps, ask_user: AskUser | None = None) -> Reply:
+def answer(question_id, question, deps: Deps, ask_user: AskUser | None = None) -> Reply:
     """Soruyu cevaplar ve günlüğe yazar. Beklenmeyen bir hata programı durdurmaz."""
     started = time.monotonic()
     try:
@@ -228,12 +237,12 @@ def _answer(question_id, question, deps: Deps, ask_user: AskUser | None = None) 
 
 
 def _run_question(question: str, deps: Deps) -> int:
-    reply = _answer(None, question, deps, _ask_user if _has_terminal() else None)
-    print(_screen(reply.text))
+    reply = answer(None, question, deps, _ask_user if _has_terminal() else None)
+    print(screen(reply.text))
     if reply.sql:
-        print(_screen(f"\nSQL:\n{reply.sql}"))
+        print(screen(f"\nSQL:\n{reply.sql}"))
     if reply.error:
-        _warn(f"Teknik neden: {reply.error}")
+        warn(f"Teknik neden: {reply.error}")
         return 1
     return 0
 
@@ -242,39 +251,44 @@ def _run_batch(items: list, out: Path, deps: Deps) -> int:
     results, failed = [], 0
     _write_results(out, results)  # yazılamayan bir hedef, ücretli çağrılardan önce belli olur
     for number, item in enumerate(items, 1):
-        _warn(f"Soru {number}/{len(items)}")
+        warn(f"Soru {number}/{len(items)}")
         fields = item if isinstance(item, dict) else {}
         question_id, question = fields.get("id"), fields.get("question")
-        reply = _answer(question_id, question, deps)
+        reply = answer(question_id, question, deps)
         failed += bool(reply.error)
-        rows = None if reply.rows is None else [[_json_cell(value) for value in row] for row in reply.rows]
-        results.append({"id": question_id, "question": question, "sql": reply.sql, "rows": rows, "answer": reply.text})
+        results.append({"id": question_id, "question": question, "sql": reply.sql, "rows": json_rows(reply.rows),
+                        "answer": reply.text})
         _write_results(out, results)
     if failed:
-        _warn(f"{failed} soru cevaplanamadı. Nedenleri: {LOG_PATH}")
+        warn(f"{failed} soru cevaplanamadı. Nedenleri: {LOG_PATH}")
     return 0
 
 
 def _run(argv: list[str], model: Model | None) -> int:
     args = _parse(argv)
-    _check_targets(args)
-    model = model or _load_model()
+    check_targets(args)
+    model = model or load_model()
     items = _read_batch(args.batch) if args.batch else None
-    deps = Deps(args.db, _load_catalog(args.db), model, datetime.now(TURKEY).date(), args.mode)
+    deps = Deps(args.db, load_catalog(args.db), model, today(), args.mode)
     if items is None:
         return _run_question(args.question, deps)
     return _run_batch(items, args.out, deps)
 
 
-def main(argv: list[str], model: Model | None = None) -> int:
-    """Programı çalıştırır ve çıkış kodunu döndürür. `model` verilmezse Anthropic API kullanılır."""
+def run_safely(run: Callable[[list[str], Model | None], int], argv: list[str], model: Model | None) -> int:
+    """`run` fonksiyonunu çalıştırır. Programı durduran hatayı mesaja ve çıkış koduna çevirir."""
     if sys.stdout:
         sys.stdout.reconfigure(errors="replace")  # Türkçe harf tanımayan ekranda program çökmez, "?" yazar
     try:
-        return _run(argv, model)
+        return run(argv, model)
     except CliError as error:
-        _warn(str(error))
+        warn(str(error))
         return 2
     except KeyboardInterrupt:
-        _warn("\nProgram durduruldu.")
+        warn("\nProgram durduruldu.")
         return 130
+
+
+def main(argv: list[str], model: Model | None = None) -> int:
+    """Programı çalıştırır ve çıkış kodunu döndürür. `model` verilmezse Anthropic API kullanılır."""
+    return run_safely(_run, argv, model)

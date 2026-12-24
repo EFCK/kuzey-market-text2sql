@@ -90,6 +90,29 @@ Bu komutlar ücretli API çağrısı yapar.
 
 **Günlük:** Her soru `logs/usage.jsonl` dosyasına bir satır ekler. Satırda zaman, soru kimliği, düzen, süre, çağrı ve token sayısı, tahmini maliyet, cevap veren modeller ve teknik hata bulunur. Soru metni, SQL ve sonuç günlüğe yazılmaz.
 
+### Sohbet sayfası (isteğe bağlı)
+
+Aynı sistem tarayıcıda da kullanılabilir. Sayfa, Hugging Face'in Gradio kütüphanesiyle yapıldı. `ask.py` için Gradio gerekmez, bu yüzden ayrı bir dosyadan kurulur:
+
+```bash
+uv pip install -r requirements-web.txt     # venv ile: python -m pip install -r requirements-web.txt
+python web.py --db CaseStudy/ecommerce_dev.db
+```
+
+Komut, sayfanın adresini yazar (genellikle `http://127.0.0.1:7860`). `--port` ile başka bir port seçilebilir. Sayfa yalnızca bu bilgisayardan açılır.
+
+- Birden çok sohbet açılabilir ve aralarında geçiş yapılabilir.
+- Boş sohbette 5 örnek soru görünür. Tıklanan soru kutuya yazılır, ama gönderilmez. Çünkü her soru ücretlidir.
+- Önce cevap ve varsayımlar görünür. SQL kapalı bir bölümdedir, süre ve tahmini maliyet onun başlığında yazar.
+- Sistem netleştirme sorusu sorarsa sonraki mesaj onun cevabı sayılır.
+
+Aynı sunucu bir API de sunar. Her çağrı ücretlidir:
+
+```python
+from gradio_client import Client
+Client("http://127.0.0.1:7860").predict("Şu anda satışta kaç ürün var?", api_name="/ask")
+```
+
 ### Gizli test
 
 Gizli test için `--mode` yazmayın. Varsayılan düzen `vote` çalışır: SQL'i 3 ajan `claude-sonnet-5-6` ile yazar, kontrolcü `claude-opus-5-6` kullanır. API bir isteği güvenlik nedeniyle geri çevirirse başka bir Claude modeline geçebilir. Cevap veren model günlükte yazar.
@@ -152,6 +175,7 @@ Varsayılan `vote` düzeninde kod, ajanların sonuçlarını karşılaştırır 
 | Dosya | İşi |
 |---|---|
 | `ask.py`, `text2sql/cli.py` | Komut satırı, sonuç dosyası, günlük |
+| `web.py`, `text2sql/web.py` | Sohbet sayfası ve `/ask` API'si |
 | `text2sql/pipeline.py` | Bir sorunun baştan sona akışı, kontrolcü, kullanıcıya soru |
 | `text2sql/agent.py` | Bir ajanın SQL yazması, denetim, çalıştırma, düzeltme |
 | `text2sql/voting.py` | Sonuç karşılaştırma ve oylama |
@@ -217,6 +241,13 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 - Süre sınırı her sorgu için ayrıdır. Bir sorunun toplam süresi sınırlı değildir.
 - Süre sınırı, tek bir yavaş SQLite fonksiyonunu ortasında durduramaz. Metin boyutu sınırı bu riski azaltır.
 - `vote` düzeninde Ctrl-C, çalışan çağrıların bitmesini bekler.
+
+**Sohbet sayfası**
+- Sorular bağımsızdır. "Peki nisanda?" gibi bir soru öncekini hatırlamaz. Tek istisna netleştirme cevabıdır.
+- Sohbetler yalnızca sunucunun belleğindedir. Sayfa yenilenince ya da sunucu kapanınca silinir.
+- Modele "kullanıcı yok" denir, çünkü sayfa cevap beklerken durmaz. Bu yüzden sistem terminaldekinden daha seyrek soru sorabilir ve onun yerine varsayım yazar.
+- Sayfa sahte modelle denendi, gerçek modelle denenmedi.
+- Sayfada oturum açma yoktur. Bu yüzden başka bilgisayarlara açılmamalıdır.
 
 **Kişisel veri**
 - Soru metni modele gider. Soruya yazılan kişisel bilgi bilgisayardan çıkar.

@@ -15,7 +15,7 @@ SQL bilmeyen Kuzey Market çalışanı Türkçe soru sorar ve doğru, anlaşıl�
 - Kod, görüşmede her parçası açıklanabilecek kadar küçük ve sadedir.
 
 **Hedef olmayanlar**
-- Çok turlu sohbet, oturum açma, web arayüzü. Netleştirme sorusu bu sınırın dışındadır.
+- Çok turlu sohbet ve oturum açma. Netleştirme sorusu bu sınırın dışındadır. Sonradan eklenen web sayfasında (BONUS-4) da her soru bağımsızdır.
 - Yerel model (Qwen). Zorunlu maddeler bitince kontrolcü olarak denenir (Bölüm 11).
 - Soruya göre tablo seçimi (BONUS-1). 6 tabloluk şema zaten küçüktür.
 
@@ -529,7 +529,8 @@ case-study_text2sql/
 │   ├── pipeline.py        # sorunun baştan sona akışı, kontrolcü, kullanıcıya soru
 │   ├── reply.py           # kullanıcının göreceği cevap, ret ve netleştirme metinleri
 │   ├── answer.py          # sonuç kontrolü, biçim, şablon
-│   └── cli.py             # komut satırı seçenekleri, toplu çalıştırma, kullanım kaydı
+│   ├── cli.py             # komut satırı seçenekleri, toplu çalıştırma, kullanım kaydı
+│   └── web.py             # Gradio sohbet sayfası (isteğe bağlı)
 ├── eval/                  # sorular, referans SQL, çalıştırıcı, ikinci DB betiği
 ├── tests/                 # güvenlik, view, şablon ve akış testleri
 ├── docs/                  # değerlendirme raporu (DEL-3), tasarım notu (DEL-4)
