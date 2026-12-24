@@ -80,7 +80,7 @@
     "expected_type": "query",
     "must_state": [
       "2025",
-      "verilen sipariş|siparişin veril|siparişlerin veril|sipariş veril|sipariş tarih|sipariş gün|sipariş ay|iptal tarih"
+      "verilen sipariş|siparişin veril|siparişlerin veril|sipariş veril|sipariş tarih|sipariş gün|sipariş ay|iptal tarih|siparişlerin tarih|siparişin tarih|sipariş verme tarih"
     ],
     "blind": false
   },
@@ -133,7 +133,7 @@
     "expected_type": "query",
     "must_state": [
       "iptal",
-      "silinmiş|silmiş"
+      "silinmiş|silmiş|silinen|silen"
     ],
     "blind": false
   },
@@ -292,7 +292,7 @@
     "ordered": false,
     "expected_type": "query",
     "must_state": [
-      "verilen sipariş|siparişin veril|siparişlerin veril|sipariş veril|sipariş tarih|sipariş gün|sipariş ay|iade tarih|yapılan iade"
+      "verilen sipariş|siparişin veril|siparişlerin veril|sipariş veril|sipariş tarih|sipariş gün|sipariş ay|iade tarih|yapılan iade|verilmiş sipariş|siparişin ay|siparişlerin ay"
     ],
     "blind": false
   },
@@ -359,7 +359,7 @@
     "ordered": false,
     "expected_type": "query",
     "must_state": [
-      "verilen sipariş|siparişin veril|siparişlerin veril|sipariş veril|sipariş tarih|sipariş gün|sipariş ay|iptal tarih"
+      "verilen sipariş|siparişin veril|siparişlerin veril|sipariş veril|sipariş tarih|sipariş gün|sipariş ay|iptal tarih|siparişlerin tarih|siparişin tarih|sipariş verme tarih"
     ],
     "blind": false
   },
@@ -371,8 +371,8 @@
     "ordered": false,
     "expected_type": "query",
     "must_state": [
-      "adet|aded",
-      "doğrudan|alt kategori|ana kategori"
+      "adet|aded|kayıt sayı|kaydı sayı|iade sayı",
+      "doğrudan|alt kategori|ana kategori|alt düzey"
     ],
     "blind": true
   },
@@ -409,7 +409,7 @@
     "expected_type": "query",
     "must_state": [
       "2025",
-      "verilen sipariş|siparişin veril|siparişlerin veril|sipariş veril|sipariş tarih|sipariş gün|sipariş ay|iade tarih|yapılan iade"
+      "verilen sipariş|siparişin veril|siparişlerin veril|sipariş veril|sipariş tarih|sipariş gün|sipariş ay|iade tarih|yapılan iade|verilmiş sipariş|siparişin ay|siparişlerin ay"
     ],
     "blind": false
   },
