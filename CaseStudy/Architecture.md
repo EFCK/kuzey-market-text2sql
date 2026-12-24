@@ -99,7 +99,6 @@ Kod, terminalde kullanıcı olup olmadığını ajanlara ve kontrolcüye bildiri
 Bu şema ana adayı gösterir. Diğer düzenlerin farkı şudur:
 - **Tek ajan:** Oylama yoktur. Kontrolcü yalnızca ajan netleştirme isterse çalışır.
 - **Tek ajan ve kontrolcü:** Oylama yoktur. Kontrolcü her soruda çalışır.
-- **Yalnızca oylama:** Çoğunluk yoksa en kalabalık grup kazanır, eşitlikte ilk ajanın grubu kazanır. Kontrolcü yalnızca netleştirme isteğinde çalışır.
 
 **Sınırlar (REQ-4)**
 - Her ajanın ilk SQL'den sonra en fazla 2 düzeltme hakkı vardır. Hata metni ve kontrolcünün gerekçesi bu hakkı paylaşır.
@@ -116,7 +115,7 @@ Bu şema ana adayı gösterir. Diğer düzenlerin farkı şudur:
 | İş kuralları | Ürün adları ve açıklamaları |
 | Seçili örnek değerler (aşağıda) | Örneklerin dışındaki bütün değerler |
 | Verinin ilk ve son sipariş tarihi | |
-| SQLite hata metni | |
+| Hata metni: SQL denetiminde SQLite'ın kendi metni, gerçek veride çalışırken yalnızca sabit metinler | Çalışma hatalarının kendi metni, çünkü içinde satır verisi olabilir |
 
 **Seçili örnekler:** Kod; kategori, kupon, iade nedeni ve şehir için en sık geçen 3 değeri seçer. Model bu örneklerden değerin nasıl yazıldığını öğrenir. Prompt, bunların tam liste olmadığını söyler. Kod örnekleri her çalışmada `--db` ile verilen dosyadan okur. 60 karakterden uzun değerler örnek olmaz. Sipariş durumları case study'nin şemasında yazdığı için sabittir.
 
@@ -472,7 +471,7 @@ python ask.py --db ecommerce_dev.db --batch questions.json --out results.json
 - Toplu çalıştırmada çıktı alanları CLI-4'teki gibidir: `id`, `question`, `sql`, `rows`, `answer`. Bu dosyaya başka alan eklenmez.
 - Bir soru hata verirse diğerleri devam eder. Hatalı soru da çıktıda yer alır.
 - Sonuç dosyası her sorudan sonra yazılır. Çalışma yarıda kalırsa biten cevaplar kaybolmaz.
-- API anahtarı `ANTHROPIC_API_KEY` ortam değişkeninden okunur. Anahtar yoksa program ne yapılacağını söyleyip durur.
+- API anahtarı `ANTHROPIC_API_KEY` ortam değişkeninden okunur. Anahtar yerine `ant auth login` ile tarayıcıdan giriş de kullanılabilir. İkisi de yoksa program ne yapılacağını söyleyip durur.
 - Soru başına süre, token ve tahmini maliyet ayrı bir günlük dosyasına yazılır (BONUS-3). Günlükte sonuç satırları yer almaz.
 
 ## 11. Ölçüm (REQ-6)
