@@ -11,7 +11,7 @@ from text2sql import pipeline
 from text2sql.answer import ColumnFormat
 from text2sql.config import AGENTS, LIMITS
 from text2sql.guards import MIXED_REQUEST, REFUSALS
-from text2sql.llm import ModelError
+from text2sql.llm import ModelError, OutputError
 from text2sql.pipeline import Deps, answer_question, run_agent
 from text2sql.values import Catalog, ValueFilter
 
@@ -73,7 +73,7 @@ def sent(model):
 def test_question_is_answered(setup):
     deps, model = setup(COUNT)
     reply = answer_question("  Kaç sipariş\nverildi? ", deps)
-    assert (reply.rows, reply.text, reply.usages) == ([[2]], "2 sipariş verildi.", [USAGE])
+    assert (reply.rows, reply.text, reply.usages, reply.error) == ([[2]], "2 sipariş verildi.", [USAGE], None)
     assert sent(model) == ['SORU = "Kaç sipariş verildi?"\nKULLANICI: yok, soru sorulamaz.']
 
 
@@ -92,6 +92,7 @@ def test_stops_after_two_fixes(setup):
     deps, model = setup(BROKEN, BROKEN, BROKEN, COUNT)
     reply = answer_question("Kaç sipariş verildi?", deps)
     assert (reply.sql, reply.rows, reply.text) == (None, None, pipeline.FAILED)
+    assert reply.error == "SQL derlenemedi: no such column: olmayan"
     assert len(model.calls) == len(reply.usages) == 1 + LIMITS.fixes
 
 
@@ -105,6 +106,7 @@ def test_stops_after_two_fixes(setup):
     (agent_answer(sql=COUNT_SQL, value_filters=[ValueFilter("neden", "reason", ["renk"])]), "neden"),
     (agent_answer(sql=COUNT_SQL, value_filters=[ValueFilter("deger1", "reason", ["renk"])]), "deger1"),
     (agent_answer(sql=REASON_SQL, value_filters=[ValueFilter("deger1", "reason", ["renk"])] * 2), "deger1"),
+    (returned("a", "b", "c", "d", "e", "f"), "en fazla 5"),
 ])
 def test_meaningless_output_is_corrected(setup, bad, error):
     deps, model = setup(bad, COUNT)
@@ -133,6 +135,56 @@ def test_no_result_reaches_model(setup):
         assert not re.search("paket yırtık|mavi|saksı|deneme|satır|sonuç", message, re.IGNORECASE)
 
 
+@pytest.mark.parametrize("sql", [
+    "SELECT CAST(x'FF' AS TEXT) || group_concat(full_name) AS n FROM v_customers WHERE city IN (:deger1)",
+    "SELECT CAST(x'FF' AS TEXT) || city AS n FROM v_customers WHERE city IN (:deger1)",
+    "SELECT COUNT(*) AS n FROM v_customers c, json_each('{}', c.full_name) WHERE c.city IN (:deger1)",
+    "SELECT COUNT(*) AS n FROM v_customers c, json_tree('{}', c.city) WHERE c.city IN (:deger1)",
+])
+def test_no_result_reaches_model_through_error_text(setup, sql):
+    deps, model = setup(returned("anka", sql=sql, column="city"), COUNT)
+    answer_question("Müşteriler kim?", deps)
+    assert not any(re.search("deneme|ankara", message, re.IGNORECASE) for message in sent(model))
+
+
+def test_broken_output_is_corrected(setup):
+    deps, model = setup(OutputError("Cevap JSON şemasına uymadı.", USAGE), COUNT)
+    reply = answer_question("Kaç sipariş verildi?", deps)
+    assert (reply.rows, reply.usages) == ([[2]], [USAGE, USAGE])
+    assert 'HATA = "Cevap JSON şemasına uymadı."' in sent(model)[1]
+    assert "ONCEKI_SQL" not in sent(model)[1]
+
+
+def test_broken_output_shares_the_fix_limit(setup):
+    broken = OutputError("Cevap JSON şemasına uymadı.", USAGE)
+    deps, model = setup(BROKEN, broken, broken, COUNT)
+    reply = answer_question("Kaç sipariş verildi?", deps)
+    assert (reply.text, reply.error) == (pipeline.FAILED, "Cevap JSON şemasına uymadı.")
+    assert len(model.calls) == len(reply.usages) == 1 + LIMITS.fixes
+
+
+def test_returned_sql_shares_the_fix_limit(setup):
+    """Kontrolcü SQL'i geri gönderdiğinde ajan, önceki düzeltmelerinden kalan hakla çalışır."""
+    deps, model = setup(BROKEN, COUNT)
+    candidate = run_agent(AGENTS["A1"], "Kaç sipariş verildi?", deps, user_present=False,
+                          note="İptalleri çıkar.", previous_sql=COUNT_SQL, fixes_used=LIMITS.fixes)
+    assert (candidate.fixes_used, len(model.calls)) == (LIMITS.fixes, 1) and candidate.error
+    assert sent(model)[0].endswith(f'NOT = "İptalleri çıkar."\nONCEKI_SQL = "{COUNT_SQL}"')
+
+
+def test_correction_shows_only_the_latest_sql(setup):
+    deps, model = setup(BROKEN, COUNT)
+    run_agent(AGENTS["A1"], "Kaç sipariş verildi?", deps, user_present=False,
+              note="İptalleri çıkar.", previous_sql=COUNT_SQL)
+    assert sent(model)[1].count("ONCEKI_SQL") == 1 and COUNT_SQL not in sent(model)[1]
+
+
+def test_no_fix_left_makes_no_call(setup):
+    deps, model = setup(COUNT)
+    candidate = run_agent(AGENTS["A1"], "Kaç sipariş?", deps, user_present=False, fixes_used=LIMITS.fixes + 1)
+    assert candidate.error and model.calls == []
+
+
 def test_empty_result_is_not_a_reason_to_retry(setup):
     deps, model = setup(agent_answer(sql="SELECT order_id FROM v_orders WHERE order_id = 99"))
     reply = answer_question("99 numaralı sipariş nedir?", deps)
@@ -146,6 +198,7 @@ def test_model_error_becomes_plain_text(setup, usage):
     reply = answer_question("Kaç sipariş verildi?", deps)
     assert (reply.sql, reply.rows, reply.text) == (None, None, pipeline.FAILED)
     assert reply.usages == ([usage] if usage else [])
+    assert reply.error == "HTTP 401 authentication_error"
     assert len(model.calls) == 1
 
 
@@ -328,10 +381,18 @@ def test_clarification_restarts_with_the_reply(setup, typed, meaning):
     assert f'SORU = "Durum nasıl? Netleştirme sorusu: Hangi ölçü? Cevap: {meaning}"' in sent(model)[1]
 
 
+def test_added_text_does_not_count_against_the_user(setup):
+    question = "a" * LIMITS.question_chars
+    clarify = agent_answer("clarify", message="b" * LIMITS.template_chars, options=["Ciro", "Adet"])
+    deps, model = setup(clarify, COUNT)
+    assert answer_question(question, deps, User("2")).rows == [[2]]
+    assert question in sent(model)[1] and "Cevap: Adet" in sent(model)[1]
+
+
 def test_too_long_clarification_reply(setup):
     deps, model = setup(CLARIFY)
-    reply = answer_question("Durum nasıl?", deps, User("a" * LIMITS.question_chars))
-    assert reply.text.startswith("Soru çok uzun")
+    reply = answer_question("Durum nasıl?", deps, User("a" * (LIMITS.question_chars + 1)))
+    assert reply.text == "Cevabınız çok uzun. Lütfen en fazla 1000 karakterle yazın."
     assert (reply.sql, len(model.calls), reply.usages) == (None, 1, [USAGE])
 
 
@@ -348,6 +409,8 @@ def test_at_most_two_questions_in_total(setup):
     reply = answer_question("Durum nasıl?", deps, user)
     assert reply.sql is None and "bulunamadı" in reply.text
     assert (len(user.asked), len(model.calls)) == (LIMITS.max_user_questions, 3)
+    # Son çalıştırmada soru hakkı kalmadı. Ajan bunu bilir ve soru sormak yerine varsayım yazar.
+    assert ["KULLANICI: var" in message for message in sent(model)] == [True, True, False]
 
 
 @pytest.mark.parametrize("fields", [

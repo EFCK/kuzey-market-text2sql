@@ -84,6 +84,10 @@ class ModelError(Exception):
         self.usage = usage
 
 
+class OutputError(ModelError):
+    """Cevap geldi ama JSON şemasına uymuyor. Diğer model hatalarından farklı olarak düzeltme istenebilir."""
+
+
 class Model(Protocol):
     def write_sql(self, spec: AgentSpec, system: str, messages: list[dict]) -> tuple[AgentAnswer, Usage]: ...
 
@@ -192,13 +196,15 @@ class AnthropicModel:
         response = self._send(model, system, messages, schema)
         usage = _usage(response, time.monotonic() - started)
         # Ret, yarım kalan ya da şemaya uymayan cevap da HTTP 200 ile gelir. İçeriği okunmaz.
+        if response.stop_reason == "schema_enforcement_failed":
+            raise OutputError("Cevap JSON şemasına uymadı (schema_enforcement_failed).", usage)
         if response.stop_reason != "end_turn":
             raise ModelError(f"Model cevabı tamamlanmadı: {response.stop_reason}", usage)
         texts = [block.text for block in response.content if block.type == "text"]
         try:
             return parse(json.loads(texts[-1])), usage
         except (ValueError, KeyError, TypeError, IndexError) as error:
-            raise ModelError("Model cevabı okunamadı.", usage) from error
+            raise OutputError("Cevap JSON olarak okunamadı ya da alanları eksik.", usage) from error
 
     def _send(self, model: str, system: str, messages: list[dict], schema: dict):
         """İsteği gönderir. API'nin ham hata metni ModelError mesajına yazılmaz."""

@@ -8,7 +8,7 @@ from text2sql.answer import ColumnFormat
 from text2sql.config import AGENTS
 from text2sql.examples import EXAMPLES
 from text2sql.llm import (AGENT_SCHEMA, CHECKER_SCHEMA, FINAL_CHECKER_SCHEMA, AnthropicModel, CheckerDecision, ModelError,
-                          Option, parse_answer, parse_decision)
+                          Option, OutputError, parse_answer, parse_decision)
 from text2sql.values import ValueFilter
 
 QUERY = next(example.answer for example in EXAMPLES if example.answer["value_filters"])
@@ -179,17 +179,19 @@ def test_unknown_model_has_unknown_cost():
 
 # --- Hatalar ---
 
-@pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens", "schema_enforcement_failed"])
+@pytest.mark.parametrize("stop_reason,error", [
+    ("refusal", ModelError), ("max_tokens", ModelError), ("schema_enforcement_failed", OutputError)])
 @pytest.mark.parametrize("content", [None, []])
-def test_unfinished_reply_is_an_error_but_is_billed(stop_reason, content):
+def test_unfinished_reply_is_an_error_but_is_billed(stop_reason, error, content):
     with pytest.raises(ModelError, match=stop_reason) as caught:
         FakeApi(api_reply(stop_reason=stop_reason, content=content)).write_sql()
+    assert type(caught.value) is error  # yalnızca OutputError düzeltmeye gider
     assert caught.value.usage.cost_usd == pytest.approx(0.006)
 
 
 @pytest.mark.parametrize("reply", ["{yarım", '{"type": "query"}', "[]"])
 def test_unreadable_reply_is_an_error_but_is_billed(reply):
-    with pytest.raises(ModelError) as caught:
+    with pytest.raises(OutputError) as caught:
         FakeApi(api_reply(reply)).write_sql()
     assert caught.value.usage.input_tokens == 1000
 

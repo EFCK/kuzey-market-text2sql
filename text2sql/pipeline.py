@@ -17,7 +17,7 @@ from text2sql.context import agent_prompt, data_field, question_message
 from text2sql.database import QueryError, QueryResult, execute, open_readonly
 from text2sql.guards import (PLACEHOLDER, InputError, check_sql, check_text, clean_question, mask_emails, one_line,
                              refusal_text, text_sources)
-from text2sql.llm import AgentAnswer, Model, ModelError, Usage
+from text2sql.llm import AgentAnswer, Model, ModelError, OutputError, Usage
 from text2sql.text import fold
 from text2sql.values import COLUMN_LABELS, Catalog, ValueFilter, fill, resolve
 from text2sql.views import attach_views
@@ -44,7 +44,7 @@ class Deps:
 class Candidate:
     """Bir ajanın cevabı ve kodun ondan ürettikleri."""
     agent_id: str
-    answer: AgentAnswer | None = None   # model hiç cevap vermediyse None
+    answer: AgentAnswer | None = None   # son çağrıdan okunabilir bir cevap gelmediyse None
     sql: str | None = None              # çalışan SQL, view'lar ve gerçek değerlerle
     result: QueryResult | None = None
     error: str | None = None            # teknik metin, kullanıcıya gösterilmez
@@ -60,6 +60,7 @@ class Reply:
     rows: list | None
     text: str
     usages: list[Usage]
+    error: str | None = None  # teknik neden, yalnızca günlük için. Soru cevaplandıysa None
 
 
 # --- Ajan ---
@@ -84,11 +85,26 @@ def _find_problem(answer: AgentAnswer) -> str | None:
             return f"value_filters içindeki {name} adı geçersiz. Adlar deger1, deger2 biçiminde olmalı."
         if names.count(name) > 1:
             return f"value_filters içinde {name} birden çok kez var. Her adın tek kaydı olmalı."
+    if any(len(value_filter.roots) > LIMITS.search_roots for value_filter in answer.value_filters):
+        return f"Bir filtrenin roots listesinde en fazla {LIMITS.search_roots} kök olabilir."
     problem = check_sql(answer.sql, set(names))
     unused = set(names) - _used_placeholders(answer.sql)
     if not problem and unused:
         return f"value_filters içindeki {', '.join(sorted(unused))} SQL'de kullanılmıyor."
     return problem
+
+
+def _check_and_run(candidate: Candidate, deps: Deps) -> str | None:
+    """Ajanın cevabını denetler, sorguysa çalıştırır. Sorun varsa hata metnini döndürür."""
+    candidate.matches = {}
+    problem = _find_problem(candidate.answer)
+    if problem or candidate.answer.type != "query":
+        return problem
+    try:
+        _execute_answer(candidate, deps)
+    except QueryError as error:
+        return str(error)
+    return None
 
 
 def _execute_answer(candidate: Candidate, deps: Deps) -> None:
@@ -112,41 +128,42 @@ def _execute_answer(candidate: Candidate, deps: Deps) -> None:
     candidate.sql = sql
 
 
-def _correction(message: str, answer: AgentAnswer, error: str) -> str:
-    """Düzeltme mesajı. SQL'de gerçek değerler değil, `:deger1` ve `:bugun` bulunur."""
-    return "\n".join([
-        message,
-        "Önceki cevabın kullanılamadı. HATA alanındaki sorunu düzelt ve cevabın tamamını yeniden yaz.",
-        data_field("ONCEKI_SQL", answer.sql),
-        data_field("HATA", error),
-    ])
+def _with_sql(message: str, sql: str | None) -> str:
+    """Önceki SQL'i mesaja ekler. SQL'de gerçek değerler değil, `:deger1` ve `:bugun` bulunur."""
+    return f"{message}\n{data_field('ONCEKI_SQL', sql)}" if sql else message
 
 
-def run_agent(spec: AgentSpec, question: str, deps: Deps, user_present: bool, note: str | None = None) -> Candidate:
-    """Ajanı çalıştırır. Kullanılamayan cevap, hata metniyle en fazla `LIMITS.fixes` kez geri gönderilir."""
+def _correction(message: str, answer: AgentAnswer | None, error: str) -> str:
+    request = "Önceki cevabın kullanılamadı. HATA alanındaki sorunu düzelt ve cevabın tamamını yeniden yaz."
+    message = _with_sql(f"{message}\n{request}", answer.sql if answer else None)
+    return f"{message}\n{data_field('HATA', error)}"
+
+
+def run_agent(spec: AgentSpec, question: str, deps: Deps, user_present: bool, note: str | None = None,
+              previous_sql: str | None = None, fixes_used: int = 0) -> Candidate:
+    """Ajanı çalıştırır. Kullanılamayan cevap, hata metniyle geri gönderilir.
+
+    `note`, kontrolcünün gerekçesidir ve `previous_sql` için yazılmıştır. Geri gönderme de bir düzeltme sayılır:
+    `fixes_used`, bu çalıştırmaya kadar harcanan haktır. Toplam `LIMITS.fixes` sayısını geçemez.
+    """
     system = agent_prompt(deps.catalog, spec.method, deps.today)
-    first_message = message = question_message(question, user_present, note)
-    candidate = Candidate(spec.id)
-    for fixes_used in range(LIMITS.fixes + 1):
-        candidate.fixes_used = fixes_used
+    first_message = question_message(question, user_present, note)
+    message = _with_sql(first_message, previous_sql)
+    candidate = Candidate(spec.id, error="Düzeltme hakkı kalmadı.", fixes_used=fixes_used)
+    for used in range(fixes_used, LIMITS.fixes + 1):
+        candidate.fixes_used = used
+        can_fix = True
         try:
-            answer, usage = deps.model.write_sql(spec, system, [{"role": "user", "content": message}])
+            candidate.answer, usage = deps.model.write_sql(spec, system, [{"role": "user", "content": message}])
+            candidate.error = _check_and_run(candidate, deps)
         except ModelError as error:
-            candidate.error = str(error)
-            if error.usage:
-                candidate.usages.append(error.usage)
+            candidate.answer, usage, candidate.error = None, error.usage, str(error)
+            can_fix = isinstance(error, OutputError)
+        if usage:
+            candidate.usages.append(usage)
+        if not candidate.error or not can_fix:
             return candidate
-        candidate.usages.append(usage)
-        candidate.answer, candidate.matches = answer, {}
-        candidate.error = _find_problem(answer)
-        if not candidate.error and answer.type == "query":
-            try:
-                _execute_answer(candidate, deps)
-            except QueryError as error:
-                candidate.error = str(error)
-        if not candidate.error:
-            return candidate
-        message = _correction(first_message, answer, candidate.error)
+        message = _correction(first_message, candidate.answer, candidate.error)
     return candidate
 
 
@@ -268,7 +285,7 @@ def make_reply(question: str, candidate: Candidate, deps: Deps, usages: list[Usa
     """Seçilen adayı kullanıcının göreceği cevaba çevirir. `usages`, bu soru için yapılan bütün çağrılardır."""
     answer = candidate.answer
     if candidate.error:
-        return Reply(None, None, FAILED, usages)
+        return Reply(None, None, FAILED, usages, candidate.error)
     if answer.type == "refuse":
         return Reply(None, None, _refusal(question, answer, deps), usages)
     if answer.type == "clarify":
@@ -293,21 +310,26 @@ def answer_question(question: str, deps: Deps, ask_user: AskUser | None = None) 
         raise ValueError(f"Bu düzen henüz yok: {deps.mode}")
     user = _User(ask_user)
     usages: list[Usage] = []
+    try:
+        question = clean_question(question)
+    except InputError as error:
+        return Reply(None, None, str(error), usages)
     while True:  # her yeni tur kullanıcıya bir soru harcar, bu yüzden döngü sınırlıdır
-        try:
-            question = clean_question(question)
-        except InputError as error:
-            return Reply(None, None, str(error), usages)
-        candidate = run_agent(AGENTS[SINGLE_AGENT], question, deps, user_present=ask_user is not None)
+        # Soru hakkı bitince ajana "kullanıcı yok" denir. Böylece ajan soru sormak yerine varsayımını yazar.
+        candidate = run_agent(AGENTS[SINGLE_AGENT], question, deps, user_present=user.can_be_asked())
         usages += candidate.usages
         if not candidate.error and candidate.answer.type == "clarify" and user.can_be_asked():
             asked, options = _clarification(question, candidate.answer, deps)
             reply = user.ask(asked, options)
+            # Uzunluk sınırı ilk soruya ve cevaba ayrı uygulanır: kodun eklediği metin kullanıcının hatası değildir.
+            if len(reply) > LIMITS.question_chars:
+                text = f"Cevabınız çok uzun. Lütfen en fazla {LIMITS.question_chars} karakterle yazın."
+                return Reply(None, None, text, usages)
             if reply:
                 choice = _chosen(reply, options)
                 meaning = reply if choice is None else options[choice]
                 # Sorulan soru da eklenir: "Evet" gibi bir cevap tek başına anlaşılmaz.
-                question = f"{question} Netleştirme sorusu: {asked} Cevap: {meaning}"
+                question = one_line(f"{question} Netleştirme sorusu: {asked} Cevap: {meaning}")
                 continue
         _choose_missing_values(candidate, question, deps, user)
         return make_reply(question, candidate, deps, usages)

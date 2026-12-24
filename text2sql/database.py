@@ -32,9 +32,13 @@ ALLOWED_FUNCTIONS = frozenset(
     "row_number rank dense_rank lag lead ntile first_value last_value group_concat".split()
 )
 
+# Çalışma hatalarından yalnızca bu sabit metinler aynen aktarılır. SQLite bazı hatalarda satırdaki değeri de
+# yazar (örneğin json_each içinde: bad JSON path: '<müşteri adı>') ve hata metni modele gider.
+_SAFE_ERRORS = {"integer overflow", "string or blob too big", "datatype mismatch"}
+
 
 class QueryError(Exception):
-    """Sorgu çalışmadı. Mesaj, düzeltme için modele gönderilebilir."""
+    """Sorgu çalışmadı. Mesaj veri içermez, düzeltme için modele gönderilebilir."""
 
 
 @dataclass(frozen=True)
@@ -73,9 +77,18 @@ def open_readonly(path: Path) -> sqlite3.Connection:
     # as_uri(), yoldaki `?` ve `#` işaretlerini kodlar. Böylece yol `mode=ro` ayarını değiştiremez.
     conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     conn.execute("PRAGMA query_only = ON")
+    # Bozuk kodlanmış metin hata vermez. Python'un o hatası metnin kendisini de yazar.
+    conn.text_factory = lambda raw: raw.decode("utf-8", "replace")
     conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, LIMITS.sqlite_length)
     conn.set_authorizer(_authorize)
     return conn
+
+
+def _error_text(error: Exception) -> str:
+    """Hatanın veri içermeyen açıklaması."""
+    if str(error) in _SAFE_ERRORS:
+        return str(error)
+    return f"Sorgu çalışırken hata verdi ({getattr(error, 'sqlite_errorname', type(error).__name__)})."
 
 
 def execute(conn: sqlite3.Connection, sql: str, *,
@@ -91,8 +104,8 @@ def execute(conn: sqlite3.Connection, sql: str, *,
         rows = cursor.fetchmany(max_rows + 1)  # bir fazlası, sonucun kesilip kesilmediğini gösterir
     except (sqlite3.Error, sqlite3.Warning, ValueError) as error:
         if time.monotonic() > deadline:
-            raise QueryError(f"Sorgu süre sınırını ({timeout_s:g} saniye) aştı.") from error
-        raise QueryError(str(error)) from error
+            raise QueryError(f"Sorgu süre sınırını ({timeout_s:g} saniye) aştı.") from None
+        raise QueryError(_error_text(error)) from None  # asıl hata iz dökümünde de görünmesin
     finally:
         conn.set_progress_handler(None, 0)
     columns = [item[0] for item in cursor.description]

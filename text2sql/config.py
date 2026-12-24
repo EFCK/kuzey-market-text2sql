@@ -11,6 +11,7 @@ class Limits:
     sqlite_length: int = 1_000_000  # SQLite'ın üretebileceği en uzun metin (bayt)
     fixes: int = 2                  # bir ajanın SQL düzeltme hakkı
     checker_retries: int = 1        # kontrolcünün geri gönderme hakkı
+    search_roots: int = 5           # bir değer filtresinin en fazla arama kökü
     template_chars: int = 300       # cevap şablonunun en fazla uzunluğu
     shown_rows: int = 20            # cevap metninde gösterilen en fazla satır
     max_user_questions: int = 2     # kullanıcıya en fazla kaç kez soru sorulur

@@ -352,3 +352,7 @@ def test_examples_are_in_the_agent_prompt(dev_catalog):
     prompt = agent_prompt(dev_catalog, "direct", TODAY)
     assert 8 <= len(EXAMPLES) <= 10
     assert all(json.dumps(e.answer, ensure_ascii=False) in prompt for e in EXAMPLES)
+
+
+def test_root_limit_comes_from_config(dev_catalog):
+    assert f"en fazla {LIMITS.search_roots} kısa köktür" in agent_prompt(dev_catalog, "direct", TODAY)

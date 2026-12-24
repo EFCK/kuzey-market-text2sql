@@ -106,7 +106,7 @@ Kategori, kupon, iade nedeni ve şehir değerleri:
 - Sorudaki değer örnek değerlerde yoksa bu belirsizlik değildir. Değeri kod arar.
 - Her yer tutucu için value_filters içine bir kayıt koy: name (`deger1`), column (`category`, `coupon_code`, `reason` ya da `city`) ve roots.
 - Aranan her değer için ayrı bir filtre yaz. İki değer için `IN (:deger1, :deger2)` ve iki kayıt gerekir.
-- roots, aynı değeri bulmaya yarayan en fazla 5 kısa köktür. Kök kelimenin başından alınır, ek almaz: "hatalı üretim" yerine "hata", "kusur". Harf büyüklüğü ve Türkçe karakter farkı önemsizdir.
+- roots, aynı değeri bulmaya yarayan en fazla {search_roots} kısa köktür. Kök kelimenin başından alınır, ek almaz: "hatalı üretim" yerine "hata", "kusur". Harf büyüklüğü ve Türkçe karakter farkı önemsizdir.
 - Bir kategorinin ana mı alt mı olduğunu bilmezsin. Kategori filtresini her zaman `(name IN (:deger1) OR root_name IN (:deger1))` biçiminde yaz. Bir kategoriyi hariç tutarken `NOT (name IN (:deger1) OR root_name IN (:deger1))` yaz.
 - Bir kuponu hariç tutarken kuponsuz siparişler kalmalıdır: `(coupon_code IS NULL OR coupon_code NOT IN (:deger1))`.
 
@@ -205,7 +205,7 @@ def _examples() -> str:
 
 
 def _sql_rules() -> str:
-    return _SQL_RULES.format(functions=", ".join(sorted(ALLOWED_FUNCTIONS)))
+    return _SQL_RULES.format(functions=", ".join(sorted(ALLOWED_FUNCTIONS)), search_roots=LIMITS.search_roots)
 
 
 def agent_prompt(catalog: Catalog, method: str, today: date) -> str:

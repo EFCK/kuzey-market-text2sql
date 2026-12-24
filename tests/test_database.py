@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -64,6 +65,28 @@ def test_connection_works_after_timeout(db_copy):
 def test_giant_text_is_stopped(db_copy):
     with pytest.raises(QueryError):
         execute(open_readonly(db_copy), "SELECT replace(group_concat(status), 'e', group_concat(status)) FROM orders")
+
+
+def test_badly_encoded_value_does_not_stop_a_query(db_copy):
+    with closing(sqlite3.connect(db_copy)) as conn:
+        conn.execute("UPDATE products SET name = CAST(x'FF41' AS TEXT) WHERE product_id = 1")
+        conn.commit()
+    result = execute(open_readonly(db_copy), "SELECT name FROM products WHERE product_id = 1")
+    assert result.rows == [["\ufffdA"]]
+
+
+def test_runtime_error_does_not_carry_data(make_db):
+    """SQLite bu hatanın metnine müşteri adını yazar: bad JSON path: 'Deneme Kişi'."""
+    path = make_db({"customers": [{"full_name": "Deneme Kişi"}]})
+    with pytest.raises(QueryError) as caught:
+        execute(open_readonly(path), "SELECT COUNT(*) FROM customers c, json_each('{}', c.full_name)")
+    assert str(caught.value) == "Sorgu çalışırken hata verdi (SQLITE_ERROR)."
+    assert caught.value.__suppress_context__  # iz dökümü de veriyi yazmaz
+
+
+def test_known_runtime_error_is_explained(dev_db):
+    with pytest.raises(QueryError, match="^integer overflow$"):
+        execute(open_readonly(dev_db), "SELECT abs(-9223372036854775807 - 1) FROM orders")
 
 
 def test_row_limit_marks_truncated(db_copy):
