@@ -22,8 +22,8 @@ REFUSALS = {
 }
 MIXED_REQUEST = "Mesajınızdaki diğer soruyu tek başına sorarsanız cevaplayabilirim."
 
-# Kaynağı her zaman belli olan sayılar: dönemlerin ilk ve son günleri, UTC+3.
-FIXED_NUMBERS = "1 3 28 29 30 31"
+# Kaynağı her zaman belli olan sayılar: çeyrekler, dönemlerin ilk ve son günleri, UTC+3.
+FIXED_NUMBERS = "1 2 3 4 28 29 30 31"
 
 _EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)*")
 _LINK = re.compile(r"https?://|www\.", re.IGNORECASE)
@@ -151,10 +151,11 @@ def check_text(text: str, sources: str, max_chars: int, slots: Collection[str] =
 
 
 def text_sources(question: str, sql: str, today: date, catalog) -> str:
-    """Modelin cevap metninde kullanabileceği sayıların kaynakları."""
+    """Modelin cevap metninde kullanabileceği sayıların kaynakları. Prompt'taki örnek değerler de bunlardandır."""
     last_month = today.replace(day=1) - timedelta(days=1)
     dates = [today.isoformat(), last_month.isoformat()[:7], str(today.year - 1), catalog.first_date, catalog.last_date]
-    return " ".join([question, sql, *(d for d in dates if d), FIXED_NUMBERS])
+    samples = [value for values in catalog.samples.values() for value in values]
+    return " ".join([question, sql, *samples, *(d for d in dates if d), FIXED_NUMBERS])
 
 
 def refusal_text(reason: str, mixed: bool, extra: str) -> str:

@@ -294,6 +294,44 @@ def test_many_matches_become_assumption(setup):
         "Rengi farklı, Renk soluk."]
 
 
+def coupon_tables(*codes):
+    orders = [{"order_id": n, "customer_id": 1, "order_ts": "2025-01-01 09:00:00", "coupon_code": code}
+              for n, code in enumerate(codes, 1)]
+    return TABLES | {"orders": orders}
+
+
+@pytest.mark.parametrize("operator,count", [("IN", 1), ("NOT IN", 2)])
+def test_inexact_single_match_is_stated(setup, operator, count):
+    sql = f"SELECT COUNT(*) AS iade FROM v_orders WHERE coupon_code {operator} (:deger1)"
+    deps, model = setup(returned("yilbasi50", "yilbasi", sql=sql, column="coupon_code"),
+                        tables=coupon_tables("YILBASI25", "YAZ10", "YAZ10"))
+    reply = answer_question("YILBASI50 kuponu kaç siparişte kullanıldı?", deps)
+    assert reply.rows == [[count]]
+    assert reply.text.splitlines()[1:] == [
+        'Varsayım: "yilbasi50", "yilbasi" için tam karşılık bulunamadı, kupon olarak YILBASI25 kullanıldı.']
+    assert len(model.calls) == 1
+
+
+def test_exact_match_is_silent(setup):
+    sql = "SELECT COUNT(*) AS iade FROM v_orders WHERE coupon_code IN (:deger1)"
+    deps, _ = setup(returned("yılbaşı25", "yaz", sql=sql, column="coupon_code"), tables=coupon_tables("YILBASI25", "YAZ10"))
+    assert answer_question("YILBASI25 kuponu kaç kez kullanıldı?", deps).text == "1 adet ürün iade edildi."
+
+
+def test_inexact_category_match_is_stated(setup):
+    sql = "SELECT COUNT(*) AS iade FROM v_categories WHERE (name IN (:deger1) OR root_name IN (:deger1))"
+    deps, _ = setup(returned("bahç", sql=sql, column="category"))
+    assert answer_question("Kaç bahçe kategorisi var?", deps).text.splitlines()[1:] == [
+        'Varsayım: "bahç" için tam karşılık bulunamadı, kategori olarak Bahçe kullanıldı.']
+
+
+def test_inexact_match_note_is_masked_and_checked(setup):
+    returns = [TABLES["returns"][0] | {"reason": "yaz: biri@ornek.com"}]
+    deps, _ = setup(returned("yaz", "www.kotu.example"), tables=TABLES | {"returns": returns})
+    assert answer_question("Kaç iade var?", deps).text.splitlines()[1:] == [
+        "Varsayım: Aranan değer için tam karşılık bulunamadı, iade nedeni olarak yaz: [gizli e-posta] kullanıldı."]
+
+
 # --- Bulunamayan değer ---
 
 def test_unmatched_value_batch(setup):

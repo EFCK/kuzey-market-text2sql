@@ -7,6 +7,7 @@ from text2sql.answer import UNKNOWN_ASSUMPTION, clean_note, format_value, render
 from text2sql.config import LIMITS
 from text2sql.guards import check_text, mask_emails, one_line, refusal_text, text_sources
 from text2sql.llm import AgentAnswer, Usage
+from text2sql.text import fold
 from text2sql.values import COLUMN_LABELS, ValueFilter
 
 FAILED = ("Bu soruyu cevaplayamadım. Biraz sonra yeniden deneyebilir ya da "
@@ -87,7 +88,7 @@ def _stored_values(value_filter: ValueFilter, deps: Deps) -> str:
 
 
 def _notes(candidate: Candidate, sources: str, deps: Deps) -> list[str]:
-    """Kodun yazdığı varsayımlar: kullanıcının seçtiği değer, birden çok eşleşen değer ve bugünün tarihi."""
+    """Kodun yazdığı varsayımlar: kullanıcının seçtiği değer, tam olmayan ya da çoklu eşleşme ve bugünün tarihi."""
     notes = []
     for value_filter in candidate.answer.value_filters:
         found, label = candidate.matches[value_filter.name], COLUMN_LABELS[value_filter.column]
@@ -96,6 +97,9 @@ def _notes(candidate: Candidate, sources: str, deps: Deps) -> list[str]:
         elif len(found) > 1:
             notes.append(f"{_searched(value_filter, sources)} araması birden çok {label} "
                          f"buldu, hepsi kullanıldı: {', '.join(found)}.")
+        elif fold(found[0]) not in map(fold, value_filter.roots):  # YILBASI50 aranınca YILBASI25 bulunmuş olabilir
+            notes.append(f"{_searched(value_filter, sources)} için tam karşılık bulunamadı, "
+                         f"{label} olarak {found[0]} kullanıldı.")
     if "bugun" in used_placeholders(candidate.answer.sql):
         catalog = deps.catalog
         period = "Veride hiç sipariş yok."

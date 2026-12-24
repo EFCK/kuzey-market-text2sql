@@ -84,6 +84,14 @@ def test_text_sources(dev_catalog):
     assert check_text("Aralık 2026'da {n} sipariş", jan, 300)
 
 
+def test_sample_values_and_quarters_are_sources(dev_catalog):
+    """Prompt'un modele gösterdiği sayılar cevapta da yazılabilir."""
+    src = text_sources("Hoş geldin kuponu kaç kez kullanıldı?", "SELECT ... :deger1", TODAY, dev_catalog)
+    for ok in ["HOSGELDIN10 kuponuyla {n} sipariş", "2. çeyrek", "4. çeyrek"]:
+        assert check_text(ok, src, 300)
+    assert not check_text("HOSGELDIN15 kuponuyla {n} sipariş", src, 300)
+
+
 def test_text_sources_with_empty_database(make_catalog):
     assert check_text("2026", text_sources("", "", TODAY, make_catalog({})), 300)
 
