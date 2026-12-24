@@ -8,7 +8,7 @@ from text2sql.answer import ColumnFormat
 from text2sql.config import AGENTS
 from text2sql.examples import EXAMPLES
 from text2sql.llm import (AGENT_SCHEMA, CHECKER_SCHEMA, FINAL_CHECKER_SCHEMA, MODEL_REFUSED, AnthropicModel, CheckerDecision,
-                          ModelError, Option, OutputError, parse_answer, parse_decision)
+                          AccessDenied, ModelError, Option, OutputError, parse_answer, parse_decision)
 from text2sql.values import ValueFilter
 
 QUERY = next(example.answer for example in EXAMPLES if example.answer["value_filters"])
@@ -210,6 +210,15 @@ def test_api_error_hides_raw_text(status, kind):
         FakeApi(raw, status).write_sql()
     assert caught.value.usage is None
     assert "ham metin" not in str(caught.value) and "sahte-anahtar" not in str(caught.value)
+
+
+@pytest.mark.parametrize("status,denied", [(400, False), (401, True), (402, True), (403, True), (429, False)])
+def test_rejected_key_has_its_own_error(status, denied):
+    """Anahtar ya da hesap reddedilirse sonraki her soru da reddedilir. Program bunu diğer hatalardan ayırır."""
+    raw = {"type": "error", "error": {"type": "authentication_error", "message": "ham metin"}}
+    with pytest.raises(ModelError) as caught:
+        FakeApi(raw, status).write_sql()
+    assert isinstance(caught.value, AccessDenied) is denied
 
 
 @pytest.mark.parametrize("error", [httpx2.ConnectError("ham metin"), httpx2.ReadTimeout("ham metin")])

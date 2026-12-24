@@ -41,6 +41,12 @@ _FIXED_VALUE = re.compile(r"(?:\b(\w+)\s*\.\s*)?\b(city|coupon_code|reason|name|
                           r"(?:==?|<>|!=|\bWHEN|\bIS(?:\s+NOT)?|\b(?:NOT\s+)?(?:LIKE|IN\s*\())\s*'x'", re.IGNORECASE)
 
 
+# Çoğu adres "ad.soyad@alan" biçimindedir. Ad ile alan adı birlikte adresi verir (BR-6).
+_NAME_COLUMNS, _DOMAIN_COLUMN = {"full_name", "name_key"}, "email_domain"
+NAME_WITH_DOMAIN = ("Müşteri adı (full_name, name_key) ile email_domain aynı sorguda okunamaz, `*` de ikisini okur. "
+                    "Soru ikisini birlikte istiyorsa refuse ve personal_data yaz. İstemiyorsa gerekmeyen sütunu çıkar.")
+
+
 class InputError(Exception):
     """Kullanıcının girdisi işlenemiyor. Mesaj kullanıcıya gösterilir."""
 
@@ -82,7 +88,7 @@ def check_sql(sql: str, names: set[str]) -> str | None:
 
     `names`, modelin tanımladığı değer adlarıdır (deger1, deger2 …).
     Bu kontrolden geçmeyen SQL hiçbir koşulda çalıştırılmaz: authorizer, modelin `v_customers` adlı kendi
-    WITH bölümünü bizimkinden ayıramaz. Buradaki boş veritabanında asıl tablolar olmadığı için o SQL geçemez.
+    WITH bölümünü kodun eklediğinden ayıramaz. Buradaki boş veritabanında asıl tablolar olmadığı için o SQL geçemez.
     """
     bare = PLACEHOLDER.sub(lambda m: m[0] if m[0][0] == ":" else " '' ", sql)  # tırnaklı parçalar olmadan
     if "--" in bare or "/*" in bare:
@@ -122,7 +128,7 @@ def check_fixed_values(sql: str) -> str | None:
 
 def _compile_error(sql: str) -> str | None:
     """SQL'i, yalnızca boş view tabloları olan bellek içi veritabanında derler."""
-    views_read = set()
+    views_read, columns_read = set(), set()
 
     def authorize(action, arg1, arg2, _database, _source):
         if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
@@ -131,6 +137,7 @@ def _compile_error(sql: str) -> str | None:
             return sqlite3.SQLITE_OK if arg2.lower() in ALLOWED_FUNCTIONS else sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_READ and arg1.lower() in VIEW_COLUMNS:
             views_read.add(arg1.lower())
+            columns_read.add(arg2.lower())
             return sqlite3.SQLITE_OK
         # Modelin kendi WITH bölümleri: SQLite onları yalnızca sütun adı boşken sorar.
         if action == sqlite3.SQLITE_READ and not arg2 and not arg1.lower().startswith(("sqlite_", "pragma_")):
@@ -147,6 +154,8 @@ def _compile_error(sql: str) -> str | None:
             conn.execute(f"EXPLAIN {sql}")
         except (sqlite3.Error, sqlite3.Warning, ValueError) as error:
             return f"SQL derlenemedi: {error}"
+    if _DOMAIN_COLUMN in columns_read and columns_read & _NAME_COLUMNS:
+        return NAME_WITH_DOMAIN
     return None if views_read else "SQL en az bir v_ tablosunu okumalı."
 
 

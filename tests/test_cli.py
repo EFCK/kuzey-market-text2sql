@@ -1,5 +1,6 @@
 """Komut satırı testleri. Bütün dosyalar geçici klasöre yazılır, model sahtedir."""
 
+import importlib
 import io
 import json
 import os
@@ -12,10 +13,11 @@ import pytest
 from conftest import sha256
 from fakes import USAGE, FakeModel, agent_answer, decide
 
+import text2sql
 from text2sql import cli, config
 from text2sql.answer import ColumnFormat
 from text2sql.guards import REFUSALS
-from text2sql.llm import ModelError
+from text2sql.llm import AccessDenied, ModelError
 from text2sql.pipeline import FAILED
 from text2sql.values import ValueFilter
 
@@ -240,6 +242,36 @@ def test_model_failure_keeps_batch_going(error, batch):
     assert results[2]["rows"] == [[2]]
 
 
+@pytest.mark.parametrize("mode", ["single", "vote"])
+def test_rejected_key_stops_batch(mode, batch, monkeypatch, capsys):
+    """Yoksa hatalı bir anahtarla bütün sorular "cevaplayamadım" olur ve program başarılı görünür."""
+    monkeypatch.setattr(cli, "DEFAULT_MODE", mode)
+    denied = AccessDenied("API isteği kabul etmedi: HTTP 401, authentication_error")
+    script = [COUNT, denied, COUNT] if mode == "single" else [denied, denied]
+    code, results = batch(items(3), *script)
+    assert (code, len(results)) == (2, 1 if mode == "single" else 0)
+    assert "HTTP 401" in capsys.readouterr().err
+    assert "HTTP 401" in log_lines()[-1]["error"]
+
+
+def test_rejected_key_in_checker_stops_batch(batch, monkeypatch):
+    monkeypatch.setattr(cli, "DEFAULT_MODE", "review")
+    assert batch(items(2), COUNT, AccessDenied("HTTP 403")) == (2, [])
+
+
+def test_batch_shows_the_first_reason(batch, capsys):
+    batch(items(3), COUNT, ModelError("API'ye bağlanılamadı."), ModelError("Başka neden"))
+    err = capsys.readouterr().err
+    assert "2 soru cevaplanamadı" in err and "API'ye bağlanılamadı." in err and "Başka neden" not in err
+
+
+def test_old_python_gets_a_message(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "version_info", (3, 11, 9))
+    with pytest.raises(SystemExit) as stop:
+        importlib.reload(text2sql)
+    assert stop.value.code == 2 and "3.12" in capsys.readouterr().err
+
+
 def test_bad_items_do_not_stop_batch(batch):
     bad = [{"id": 7, "question": 5}, {"id": 8}, {"id": 9, "question": ""}, "metin", {"question": QUESTION}]
     code, results = batch(bad, COUNT)
@@ -276,7 +308,7 @@ def test_cells_that_json_cannot_hold(expression, expected, batch):
 
 
 @pytest.mark.parametrize("text", ["[{", '{"id": 1}', "", '[{"id": NaN, "question": "a"}]', '[{"id": 1e999}]',
-                                  "[" * 100_000, '[{"id": ' + "[" * 2000 + "]" * 2000 + "}]"])
+                                  "[" * 100_000, '[{"id": ' + "[" * 100_000 + "]" * 100_000 + "}]"])
 def test_broken_json_exits_with_message(text, batch, capsys):
     assert batch(text) == (2, None)
     err = capsys.readouterr().err

@@ -68,6 +68,30 @@ def test_other_fixed_text_is_allowed(sql):
     assert check_sql(sql, {"deger1"}) is None and check_fixed_values(sql) is None
 
 
+@pytest.mark.parametrize("sql", [
+    "SELECT full_name, email_domain FROM v_customers",
+    "SELECT customer_id, replace(name_key, ' ', '.') || email_domain AS a FROM v_customers",
+    "SELECT full_name FROM v_customers WHERE email_domain = 'gmail.com'",
+    "SELECT * FROM v_customers",
+    "SELECT a.name_key, b.email_domain FROM v_customers a JOIN v_customers b ON a.customer_id = b.customer_id",
+    "WITH d AS (SELECT customer_id, email_domain FROM v_customers) "
+    "SELECT c.full_name, d.email_domain FROM v_customers c JOIN d ON d.customer_id = c.customer_id",
+])
+def test_name_and_email_domain_cannot_be_combined(sql):
+    """Çoğu adres "ad.soyad@alan" biçimindedir. İkisi birlikte adresi verir (BR-6)."""
+    assert "personal_data" in check_sql(sql, set())
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT email_domain, COUNT(*) AS musteri FROM v_customers GROUP BY email_domain",
+    "SELECT COUNT(*) AS musteri FROM v_customers WHERE email_domain = 'gmail.com' AND city IN (:deger1)",
+    "SELECT full_name, city FROM v_customers",
+    "SELECT COUNT(*) AS musteri FROM v_customers",
+])
+def test_name_or_email_domain_alone_is_allowed(sql):
+    assert check_sql(sql, {"deger1"}) is None
+
+
 def test_question_cleaning():
     assert clean_question("Mart\u200b ayı\x1b kaç\n sipariş?") == "Mart ayı kaç sipariş?"
 

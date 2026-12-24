@@ -1,4 +1,5 @@
 import sqlite3
+import time
 from contextlib import closing
 
 import pytest
@@ -67,6 +68,22 @@ def test_connection_works_after_timeout(db_copy):
     with pytest.raises(QueryError):
         execute(conn, "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t) SELECT count(*) FROM t", timeout_s=0.2)
     assert execute(conn, "SELECT count(*) FROM orders").rows == [[2850]]
+
+
+def _long_text(power: int) -> str:
+    """Çalışırken 10**(power + 1) karakter üreten kısa bir SQL ifadesi."""
+    return "replace(" * power + "'aaaaaaaaaa'" + ", 'a', 'aaaaaaaaaa')" * power
+
+
+@pytest.mark.parametrize("condition", [
+    f"{_long_text(4)} || status LIKE '%' || {_long_text(3)} || 'b%'",
+    f"instr({' || '.join([_long_text(3)] * 6)} || order_id, {' || '.join([_long_text(3)] * 3)} || 'b') > 0"])
+def test_slow_functions_cannot_pass_the_time_limit(db_copy, condition):
+    """Süre yalnızca SQLite adımları arasında denetlenir. Tek adımı uzun süren işlemleri uzunluk sınırları durdurur."""
+    started = time.monotonic()
+    with pytest.raises(QueryError):
+        execute(open_readonly(db_copy), f"SELECT count(*) FROM orders WHERE {condition}", timeout_s=0.5)
+    assert time.monotonic() - started < 3
 
 
 def test_giant_text_is_stopped(db_copy):

@@ -9,7 +9,9 @@ class Limits:
     timeout_s: float = 5.0          # bir sorgunun en fazla süresi
     max_rows: int = 1000            # bir sorgudan alınan en fazla satır
     result_chars: int = 10_000_000  # bir sonucun toplam uzunluğu, yaklaşık 10 MB
-    sqlite_length: int = 1_000_000  # SQLite'ın üretebileceği en uzun metin (bayt)
+    sqlite_length: int = 100_000    # SQLite'ın üretebileceği en uzun metin (bayt)
+    like_length: int = 200          # LIKE ile aranan en uzun kalıp (bayt)
+    check_steps: int = 100          # süre, kaç SQLite adımında bir denetlenir
     fixes: int = 2                  # bir ajanın SQL düzeltme hakkı
     checker_retries: int = 1        # kontrolcünün geri gönderme hakkı
     search_roots: int = 5           # bir değer filtresinin en fazla arama kökü

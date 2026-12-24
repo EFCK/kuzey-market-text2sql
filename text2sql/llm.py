@@ -90,6 +90,10 @@ class OutputError(ModelError):
     """Cevap geldi ama JSON şemasına uymuyor. Diğer model hatalarından farklı olarak düzeltme istenebilir."""
 
 
+class AccessDenied(ModelError):
+    """API anahtarı ya da hesabı reddetti. Sonraki her çağrı da reddedilir, bu yüzden toplu çalıştırma durur."""
+
+
 class Model(Protocol):
     def write_sql(self, spec: AgentSpec, system: str, messages: list[dict]) -> tuple[AgentAnswer, Usage]: ...
 
@@ -223,7 +227,8 @@ class AnthropicModel:
                 fallbacks="default",
             )
         except anthropic.APIStatusError as error:
-            raise ModelError(f"API isteği kabul etmedi: HTTP {error.status_code}, {error.type}") from error
+            kind = AccessDenied if error.status_code in (401, 402, 403) else ModelError  # anahtar, ödeme, izin
+            raise kind(f"API isteği kabul etmedi: HTTP {error.status_code}, {error.type}") from error
         except anthropic.APITimeoutError as error:
             raise ModelError("API süresinde cevap vermedi.") from error
         except anthropic.APIConnectionError as error:

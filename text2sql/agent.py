@@ -13,7 +13,7 @@ from text2sql.config import LIMITS, AgentSpec
 from text2sql.context import agent_prompt, data_field, question_message
 from text2sql.database import QueryError, QueryResult, execute, open_readonly
 from text2sql.guards import PLACEHOLDER, check_fixed_values, check_sql, one_line
-from text2sql.llm import AgentAnswer, Model, ModelError, OutputError, Usage
+from text2sql.llm import AccessDenied, AgentAnswer, Model, ModelError, OutputError, Usage
 from text2sql.values import Catalog, ValueFilter, fill, resolve
 from text2sql.views import attach_views
 
@@ -136,6 +136,8 @@ def run_agent(spec: AgentSpec, question: str, deps: Deps, user_present: bool, no
             candidate.answer, usage = deps.model.write_sql(spec, system, [{"role": "user", "content": message}])
             candidate.last_sql = candidate.answer.sql or candidate.last_sql
             candidate.error = _check_and_run(candidate, deps)
+        except AccessDenied:
+            raise
         except ModelError as error:
             candidate.answer, usage, candidate.error = None, error.usage, str(error)
             can_fix = isinstance(error, OutputError)

@@ -15,7 +15,7 @@ from text2sql.config import AGENTS, LIMITS, SINGLE_AGENT, VOTE_AGENTS, AgentSpec
 from text2sql.context import checker_prompt, data_field, question_message
 from text2sql.database import QueryError
 from text2sql.guards import InputError, clean_question, mask_emails, one_line, refusal_text
-from text2sql.llm import MODEL_REFUSED, CheckerDecision, ModelError, Usage
+from text2sql.llm import MODEL_REFUSED, AccessDenied, CheckerDecision, ModelError, Usage
 from text2sql.reply import (BLOCKED, FAILED, Reply, checked_assumption, checker_sources, clarification,
                             clarification_text, make_reply, not_found)
 from text2sql.text import fold
@@ -148,6 +148,8 @@ def _decide(question: str, voted: Vote, deps: Deps, user_present: bool, can_retr
             usages: list[Usage]) -> CheckerDecision:
     try:
         decision, usage = run_checker(question, voted, deps, user_present, can_retry)
+    except AccessDenied:
+        raise
     except ModelError as error:
         decision, usage = None, error.usage
     if usage:

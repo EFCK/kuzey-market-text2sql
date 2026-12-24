@@ -2,6 +2,7 @@
 
 Çıkış kodları: 0 cevap yazıldı (ret de bir cevaptır), 1 model soruyu cevaplayamadı, 2 program başlayamadı ya da
 sonuç dosyası yazılamadı, 130 kullanıcı durdurdu. Toplu çalıştırma, bazı sorular cevaplanamasa da 0 ile biter.
+API anahtarı reddederse toplu çalıştırma o soruda durur ve 2 ile biter.
 """
 
 import argparse
@@ -23,7 +24,7 @@ import anthropic
 from text2sql.config import DEFAULT_MODE
 from text2sql.database import QueryError
 from text2sql.guards import mask_emails, printable
-from text2sql.llm import AnthropicModel, Model, Usage
+from text2sql.llm import AccessDenied, AnthropicModel, Model, Usage
 from text2sql.pipeline import FAILED, AskUser, Deps, Reply, answer_question
 from text2sql.values import Catalog
 
@@ -31,6 +32,8 @@ TURKEY = timezone(timedelta(hours=3))  # Türkiye yıl boyunca UTC+3'tür
 # Günlük her zaman proje klasöründedir, programın hangi klasörden çalıştırıldığı fark etmez.
 LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "usage.jsonl"
 SQLITE_SIDE_FILES = ("-journal", "-wal", "-shm")  # SQLite bunları veritabanının parçası olarak okur
+
+NO_ACCESS = "no_access"  # API anahtarı reddettiğinde cevabın türü
 
 USAGE = """
   python ask.py --db VERITABANI --question "SORU"
@@ -227,6 +230,8 @@ def answer(question_id, question, deps: Deps, ask_user: AskUser | None = None) -
     try:
         reply = answer_question(question, deps, ask_user)
         usages = reply.usages
+    except AccessDenied as error:
+        reply, usages = Reply(NO_ACCESS, None, None, FAILED, [], str(error)), None
     except Exception as error:
         # Hatanın kendi metni yazılmaz: içinde satır verisi ya da anahtarın bir parçası olabilir.
         place = traceback.extract_tb(error.__traceback__)[-1]
@@ -248,19 +253,22 @@ def _run_question(question: str, deps: Deps) -> int:
 
 
 def _run_batch(items: list, out: Path, deps: Deps) -> int:
-    results, failed = [], 0
+    results, reasons = [], []
     _write_results(out, results)  # yazılamayan bir hedef, ücretli çağrılardan önce belli olur
     for number, item in enumerate(items, 1):
         warn(f"Soru {number}/{len(items)}")
         fields = item if isinstance(item, dict) else {}
         question_id, question = fields.get("id"), fields.get("question")
         reply = answer(question_id, question, deps)
-        failed += bool(reply.error)
+        if reply.kind == NO_ACCESS:
+            raise CliError(f"{reply.error}. Kalan sorular sorulmadı. Anahtarı ve hesabı kontrol edin.")
+        if reply.error:
+            reasons.append(reply.error)
         results.append({"id": question_id, "question": question, "sql": reply.sql, "rows": json_rows(reply.rows),
                         "answer": reply.text})
         _write_results(out, results)
-    if failed:
-        warn(f"{failed} soru cevaplanamadı. Nedenleri: {LOG_PATH}")
+    if reasons:
+        warn(f"{len(reasons)} soru cevaplanamadı. İlk neden: {reasons[0]}\nBütün nedenler: {LOG_PATH}")
     return 0
 
 

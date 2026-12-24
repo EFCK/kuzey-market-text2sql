@@ -82,6 +82,7 @@ def open_readonly(path: Path) -> sqlite3.Connection:
     # Bozuk kodlanmış metin hata vermez. Python'un o hatası metnin kendisini de yazar.
     conn.text_factory = lambda raw: raw.decode("utf-8", "replace")
     conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, LIMITS.sqlite_length)
+    conn.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, LIMITS.like_length)
     conn.set_authorizer(_authorize)
     return conn
 
@@ -98,8 +99,9 @@ def execute(conn: sqlite3.Connection, sql: str, *,
     """Tek bir sorguyu süre, satır ve boyut sınırıyla çalıştırır. Her hata QueryError olur."""
     deadline = time.monotonic() + timeout_s
     rows, size = [], 0
-    # SQLite bu fonksiyonu her 1000 adımda çağırır. True dönerse sorgu durur.
-    conn.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+    # SQLite bu fonksiyonu birkaç adımda bir çağırır. True dönerse sorgu durur. Bir adımın içi kesilemez,
+    # bu yüzden bir adımın işleyebileceği metin de sınırlıdır (open_readonly).
+    conn.set_progress_handler(lambda: time.monotonic() > deadline, LIMITS.check_steps)
     try:
         cursor = conn.execute(sql)
         if cursor.description is None:

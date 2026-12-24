@@ -131,6 +131,14 @@ def test_meaningless_output_is_corrected(setup, bad, error):
     assert error in re.search(r"^HATA = (.*)$", sent(model)[1], re.MULTILINE)[1]
 
 
+def test_name_with_email_domain_ends_as_a_refusal(setup):
+    both = agent_answer(sql="SELECT full_name FROM v_customers WHERE email_domain = 'gmail.com'")
+    deps, model = setup(both, agent_answer("refuse", refusal_reason="personal_data"))
+    reply = answer_question("Gmail kullanan müşterilerin adları ne?", deps)
+    assert (reply.kind, reply.sql, reply.rows) == ("refuse", None, None)
+    assert "personal_data" in sent(model)[1]
+
+
 def test_correction_keeps_checker_note(setup):
     deps, model = setup(BROKEN, COUNT)
     candidate = run_agent(AGENTS["A1"], "Kaç sipariş verildi?", deps, user_present=True, note="İptalleri çıkar.")
