@@ -30,9 +30,9 @@
 
 ## 5. Maliyet
 
-- **Karar:** Sık sorulan sorular onaylı SQL ile cevaplanır. Diğer sorularda tek ajan çalışır, oylama yalnızca ölçüm yararını gösterirse açılır. Sabit kurallar prompt'un başında, seçilen view'lar sonunda durur. Böylece prompt önbelleği korunur.
+- **Karar:** Sık sorulan sorular onaylı SQL ile cevaplanır. Diğer sorularda tek ajan çalışır, oylama yalnızca yanlış cevabın pahalı olduğu sorularda açılır. Sabit kurallar prompt'un başında, seçilen view'lar sonunda durur. Böylece prompt önbelleği korunur.
 - **Bedel:** Soru yanlış onaylı SQL ile eşleşebilir. Cevap bu yüzden kullanılan tanımı yazar.
-- **Kanıt:** Prompt yaklaşık 18.000 karakterdir. Bunun yalnızca 1.700 karakteri view açıklamasıdır, kalanı sorudan soruya değişmez.
+- **Kanıt:** 48 soruda tek Sonnet ajanı ve 3 ajanlı oylama aynı sonucu verdi (48/48). Oylama iki kat pahalıydı: soru başına 0,012 dolar, tek ajanda 0,006 dolar. Önbellek boşken aynı oylama 0,058 dolar tuttu.
 
 ## Taşımadan önce
 

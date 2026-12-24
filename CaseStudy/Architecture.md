@@ -255,6 +255,7 @@ REQ-5 zorunludur: sistem sessizce tahmin yapamaz. Bu yüzden:
 - "Kaç iade yapıldı?" gibi doğrudan iadeyi soran sorularda dönem `return_date` ile belirlenir. Neyin sayılacağı yazmıyorsa iade edilen ürün adedi sayılır ve cevap bunun iade kaydı sayısı olmadığını yazar.
 - "En çok satan" ifadesi adet olarak yorumlanır.
 - "En çok iade edilen kategori" ifadesinde ürünün doğrudan bağlı olduğu kategori ve iade adedi esas alınır. Dev verisinde sonuç Erkek Giyim'dir (150 adet). İade tutarına göre Ayakkabı, ana kategoriye göre Moda çıkar.
+- "En çok hangi …" gibi tek bir birinciyi soran sorularda yalnızca birinci döner, bütün liste verilmez. Bu kural ilk ölçümden sonra eklendi (S28).
 - Ciroya göre müşteri sıralamasında silinmiş hesaplar da yer alır, çünkü BR-4 yalnızca müşteri sayımlarını sınırlar. Cevap bunu yazar.
 - Ada göre müşteri sorusunda sonuç `customer_id` ile ayrılır, aynı adlı kişiler toplanmaz. Siparişi olan 176 müşteri 81 ortak adı paylaşır.
 - "Kaç sipariş verildi?" sorusu iptal edilenleri de sayar (V4 ile uyumlu, DATA-7). Hesabı silinmiş müşterilerin siparişleri de sayılır (BR-4).
@@ -498,7 +499,8 @@ python ask.py --db ecommerce_dev.db --batch questions.json --out results.json
 
   Dağılımlar ölçümden önce sabittir. Çok sayıda dağılım deneyip en iyisini seçmek, küçük sette şansı seçmek olur.
 - **Seçim kuralı (ölçümden önce sabitlenir):** En ucuz düzen varsayılandır. Daha pahalı bir düzen, en az 2 soru daha fazla doğru yaparsa seçilir. 38 açık soruda 1 soru yaklaşık 2,6 puandır ve rastlantı olabilir. Seçim kör olmayan sorularla yapılır, kör setle doğrulanır.
-- **Tahmini maliyet:** Bir veritabanında 48 soru için birinci adım (11 düzen) yaklaşık 327-408 çağrıdır. Çağrı başına 1.000 çıkış token'ı ile 6-7 dolar, 2.000 ile 11-14 dolar tutar. İkinci adım (seçilen düzende sürekli kontrolcü) yaklaşık 55-90 çağrı ve 1-4 dolardır. İkinci veritabanı aynı tutarı bir kez daha ister. Gerçek maliyet önce 3 soruda ölçülür. Kayıt betiği verilen dolar sınırını aşmadan durur.
+- **Karar (ölçümden sonra):** Kural tek Sonnet ajanını (A4) gösterdi. Teslim edilen düzen A4+A5+A6 ve gerektiğinde çalışan Opus kontrolcüdür. Kuraldan neden ayrıldığım [değerlendirme raporunda](../docs/evaluation_report.md) yazar.
+- **Tahmini maliyet (ölçümden önce):** Bir veritabanında 48 soru için birinci adım (11 düzen) yaklaşık 327-408 çağrıdır. Çağrı başına 1.000 çıkış token'ı ile 6-7 dolar, 2.000 ile 11-14 dolar tutar. İkinci adım (seçilen düzende sürekli kontrolcü) yaklaşık 55-90 çağrı ve 1-4 dolardır. İkinci veritabanı aynı tutarı bir kez daha ister. Gerçek maliyet önce 3 soruda ölçülür. Kayıt betiği verilen dolar sınırını aşmadan durur.
 - **Kontrolcünün ölçümü:** Önce 11 düzenden biri seçilir. Sonra kontrolcü, yalnızca seçilen düzende ve ajanlar anlaşsa bile bütün sorularda çalıştırılır. İki sayı raporlanır: yakaladığı ortak yanlış ve bozduğu doğru SQL. Açık sorularda ilki daha büyükse kontrolcü teslim edilen sistemde de her soruda çalışır. Kör sorular yalnızca ayrıca gösterilir.
 - **Yerel kontrolcü denemesi (zorunlu işlerden sonra):** Yerel bir model soruyu, SQL'i ve tablodaki değerleri görür. Filtrenin gerçek değerlerle uyuşup uyuşmadığına bakar. Kaydedilmiş SQL'ler üzerinde çalışır, bu yüzden ek API maliyeti yoktur. Opus kontrolcüyle aynı iki sayıyla karşılaştırılır: yakalanan yanlış ve bozulan doğru. Serbest metin yazamaz, yalnızca hazır kodlardan seçer. Böylece tablo değerleri bulut modellerine taşınmaz.
 - **Belirsizliğin ölçümü (REQ-5):** Sette belirsiz sorular bulunur. Sessizce tahmin yapılan her cevap, sayı doğru olsa bile hata sayılır. Gereksiz netleştirme soruları da ayrıca sayılır.
@@ -569,7 +571,7 @@ Tasarımın tamamı 24 Aralık 2026'da kullanıcı tarafından onaylandı.
 12. Komut satırı girdileri Bölüm 8.3'teki kurallarla denetlenir.
 13. Sonuç boş çıktığında modele haber verilmez. "Sonuç boş" bilgisi satır içermez, ama sonuç hakkında bir bilgidir.
 
-**Açık risk:** Gizli testi değerlendirenler çalıştıracak. Bunun için bir Anthropic API anahtarı gerekir. Anahtarları olup olmadığını bilmiyoruz. Model çağrıları yalnızca `llm.py` dosyasında durur. Böylece gerekirse başka bir sağlayıcı eklemek kolay olur.
+**Açık risk:** Gizli testi değerlendirenler çalıştıracak. Bunun için bir Anthropic API anahtarı gerekir. Anahtarları olup olmadığı bilinmiyor. Model çağrıları yalnızca `llm.py` dosyasında durur. Böylece gerekirse başka bir sağlayıcı eklemek kolay olur.
 
 ## 15. Uygulayana bırakılanlar
 
@@ -593,4 +595,4 @@ Tasarımın tamamı 24 Aralık 2026'da kullanıcı tarafından onaylandı.
 | Li ve ark., [InjecGuard: Benchmarking and Mitigating Over-defense in Prompt Injection Guardrail Models](https://arxiv.org/html/2410.22770v3), 2024 | Ayrı bir koruma modeli kullanmama (Bölüm 8.2) |
 | OWASP, [LLM Prompt Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html) | Yasaklı kelime listesi kullanmama, en az yetki ilkesi (Bölüm 8.2) |
 
-Bu kaynaklar yön verir. Bizim sistemimizin doğruluğunu yalnızca kendi ölçümümüz gösterir (Bölüm 11).
+Bu kaynaklar yön verir. Bu sistemin doğruluğunu yalnızca kendi ölçümü gösterir (Bölüm 11).

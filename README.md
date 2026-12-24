@@ -2,9 +2,9 @@
 
 Program Türkçe bir soruyu SQL'e çevirir ve sorguyu SQLite veritabanında salt okuma çalıştırır. Sonra sonucu bir cümleyle ve yaptığı varsayımlarla birlikte yazar.
 
-> **Durum:** Doğruluk henüz gerçek modelle ölçülmedi. Sonuçlar ölçümden sonra [değerlendirme raporuna](docs/evaluation_report.md) yazılacak.
+> **Sonuç:** Teslim edilen düzen (3 Sonnet ajanı, gerektiğinde Opus kontrolcü) verilen veritabanında 48 sorunun 48'ini doğru cevapladı. 7 örnek soru da buna dahildir. Kalan 41 soru bu proje için yazıldı, bu yüzden gerçek kullanımda sonuç daha düşük olabilir. Ayrıntı ve sınırlar [değerlendirme raporundadır](docs/evaluation_report.md).
 
-Aşağıdaki örnek yalnızca çıktının biçimini gösterir. SQL'i, cümleyi ve varsayımları model yazmadı, biz yazdık. Sorguyu ve biçimi programın kendi kodu üretti. `…` ile kısaltılan yer view tanımıdır.
+Aşağıdaki örnek yalnızca çıktının biçimini gösterir. SQL'i, cümleyi ve varsayımları model yazmadı, elle yazıldı. Sorguyu ve biçimi programın kendi kodu üretti. `…` ile kısaltılan yer view tanımıdır.
 
 ```
 $ python ask.py --db CaseStudy/ecommerce_dev.db --question "Mart ayında kaç sipariş verildi?"
@@ -67,13 +67,13 @@ Bu komutlar ücretli API çağrısı yapar.
 
 - `--db`: SQLite dosyası. Zorunludur.
 - `--batch`: `id` ve `question` alanları olan JSON listesi. `--out` ile birlikte kullanılır.
-- `--mode`: `single`, `review` ya da `vote`. Yazılmazsa `single` çalışır.
+- `--mode`: `single`, `review` ya da `vote`. Yazılmazsa `vote` çalışır.
 
 | `--mode` | Ne çalışır |
 |---|---|
-| `single` | Bir ajan SQL yazar. Kontrolcü yalnızca ajan netleştirme isterse çalışır |
-| `review` | Bir ajan SQL yazar. Kontrolcü her soruda çalışır |
-| `vote` | Önce 2 ajan, anlaşamazlarsa üçüncüsü de SQL yazar. Çoğunluk çıkmazsa, netleştirme istenirse ya da karışık istek görülürse kontrolcü çalışır |
+| `single` | Bir ajan (Opus) SQL yazar. Kontrolcü yalnızca ajan netleştirme isterse çalışır |
+| `review` | Bir ajan (Opus) SQL yazar. Kontrolcü her soruda çalışır |
+| `vote` (varsayılan) | Önce 2 Sonnet ajanı, anlaşamazlarsa üçüncüsü de SQL yazar. Çoğunluk çıkmazsa, netleştirme istenirse ya da karışık istek görülürse kontrolcü çalışır |
 
 **Sonuç dosyası:** Her soru için `id`, `question`, `sql`, `rows` ve `answer` yazılır. Sorgu çalışmadıysa `sql` ve `rows` `null` olur. Dosya her sorudan sonra yenilenir. Bu yüzden yarıda kalan çalıştırmada biten cevaplar kaybolmaz.
 
@@ -92,9 +92,9 @@ Bu komutlar ücretli API çağrısı yapar.
 
 ### Gizli test
 
-Gizli test için `--mode` yazmayın. Varsayılan düzen tek ajandır ve `claude-opus-5-6` kullanır. Kontrolcü çalışırsa o da aynı modeli kullanır. Yalnızca `vote` düzeninde bir ajan `claude-sonnet-5-6` kullanır. API bir isteği güvenlik nedeniyle geri çevirirse başka bir Claude modeline geçebilir. Cevap veren model günlükte yazar.
+Gizli test için `--mode` yazmayın. Varsayılan düzen `vote` çalışır: SQL'i 3 ajan `claude-sonnet-5-6` ile yazar, kontrolcü `claude-opus-5-6` kullanır. API bir isteği güvenlik nedeniyle geri çevirirse başka bir Claude modeline geçebilir. Cevap veren model günlükte yazar.
 
-Bir sorunun maliyeti: **ölçümden sonra yazılacak.** Ölçüm varsayılan düzeni değiştirirse bu bölüm de değişir.
+Toplu çalıştırmada bir soru ortalama 0,012 dolar tutar. Tek başına sorulan bir soru yaklaşık 0,06 dolardır, çünkü prompt önbelleğe yeniden yazılır. Bu sayılar ölçümden gelir.
 
 ### Testler ve ölçüm
 
@@ -126,7 +126,7 @@ python eval/record.py --db CaseStudy/ecommerce_dev.db --questions eval/questions
    python eval/score.py --db CaseStudy/ecommerce_dev.db --questions eval/questions.json --records eval/records/dev.jsonl
    ```
 
-3. Kayıt komutunu seçilen ajanlarla yeniden çalıştırın, örneğin `--check A1` ya da `--check A1+A2+A6`. Bu adım, kontrolcünün her soruda çalıştığı düzeni kaydeder. O da `--max-cost TUTAR --yes` olmadan yalnızca tahmin yazar.
+3. Kayıt komutunu seçilen ajanlarla yeniden çalıştırın, örneğin `--check A4` ya da `--check A4+A5+A6`. Bu adım, kontrolcünün her soruda çalıştığı düzeni kaydeder. O da `--max-cost TUTAR --yes` olmadan yalnızca tahmin yazar.
 4. Yeniden puanlayın. Rapor, kontrolcünün her soruda çalışıp çalışmayacağını yazar.
 
 İkinci veritabanı için `--db ../ikinci.db` ve ayrı bir kayıt dosyası kullanın.
@@ -147,7 +147,7 @@ flowchart TD
     K -.-> C
 ```
 
-`vote` düzeninde kod, ajanların sonuçlarını karşılaştırır ve oylar. Kontrolcü çoğunluk çıkmadığında da çalışır.
+Varsayılan `vote` düzeninde kod, ajanların sonuçlarını karşılaştırır ve oylar. Kontrolcü çoğunluk çıkmadığında da çalışır.
 
 | Dosya | İşi |
 |---|---|
@@ -180,15 +180,15 @@ flowchart TD
 
 **Şablon, modelin sayı uydurmasını zorlaştırır.** Model cümleyi sorgu çalışmadan yazar. Sayıları kod yerleştirir. Kaynağı olmayan bir sayı içeren cümle kullanılmaz, onun yerine sonuç listesi yazılır.
 
-**Oylama ve kontrolcü farklı hatalar içindir.** Oylama, bir ajanın rastgele hatasını yakalayabilir. Kontrolcü, SQL'i iş kurallarıyla karşılaştırır. İkisi de ek çağrı ister ve kontrolcü doğru bir SQL'i bozabilir. Yararlarını henüz ölçmedik. Bu yüzden varsayılan şimdilik en sade düzendir: `single`. Son kararı ölçüm verir.
+**Oylama ve kontrolcü farklı hatalar içindir.** Oylama, bir ajanın rastgele hatasını yakalayabilir. Kontrolcü, SQL'i iş kurallarıyla karşılaştırır. İkisi de ek çağrı ister ve kontrolcü doğru bir SQL'i bozabilir. Ölçümde bütün oylama düzenleri ve en iyi tek ajanlar aynı sonucu verdi: 48/48. Yalnızca bir Sonnet ajanı (A5) tek başına bir soruyu kaçırdı ve oylama bu soruyu doğru cevapladı. Seçim kuralı en ucuz düzeni, yani tek Sonnet ajanını gösterdi. 3 Sonnet ajanını yine de ben seçtim. Bu, ölçümün sonucu değil, benim tercihimdir (bkz. [Bilinen eksikler](#bilinen-eksikler)).
 
 **Sistem sessizce tahmin yapmaz.** Makul bir yorum varsa cevap verir ve varsayımı yazar. Yoksa terminaldeki kullanıcıya sorar. Çünkü yanlış yorumla bulunan bir sayı da doğru görünür.
 
-**Model seçimi:** Yerel model kurmak değerlendirmeyi zorlaştırır. Bu yüzden API kullandık. Ana model olarak Opus'u seçtik, Sonnet'i de ölçüyoruz.
+**Model seçimi:** Yerel model kurmak değerlendirmeyi zorlaştırır. Bu yüzden API kullandım. Opus ile Sonnet'i ölçtüm ve doğruluk farkı bulmadım. SQL'i daha ucuz olan Sonnet yazar. Kontrolcü Opus'tur, çünkü ajanların anlaşamadığı zor durumlara bakar.
 
 ## Varsayımlar
 
-Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve cevapta yazar. Bu kurallar prompt'tadır. Modelin onlara ne kadar uyduğunu ölçüm gösterecek.
+Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve cevapta yazar. Bu kurallar prompt'tadır. Ölçüm, modelin varsayımı yazıp yazmadığına da bakar.
 
 | Soru | Kullanılan yorum |
 |---|---|
@@ -205,6 +205,13 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 
 ## Bilinen eksikler
 
+**Düzen seçimi**
+- Denenen verilerde tek Opus ajanı ile 3 Sonnet ajanı aynı doğruluğu verdi (48/48). Tek Opus biraz daha ucuzdu: soru başına 0,0110 dolar, 3 Sonnet'te 0,0119 dolar. Yani 3 Sonnet'in ölçülmüş bir üstünlüğü yoktur. Onu yine de kullanıyorum: for the love of the game.
+
+**Yapılmayan bonus maddeler**
+- Soruya göre tablo seçimi (BONUS-1) yoktur. Model her soruda 6 view'ın hepsinin açıklamasını görür. Veritabanı küçük olduğu için bunu burada denemeye gerek görmedim: açıklamalar prompt'un yalnızca %9'udur (18.500 karakterin yaklaşık 1.700'ü). Yanlış tablo seçilirse model gereken tabloyu görmez ve sonuç bozulur. Bu adım ayrıca ek testler gerektirir. Veritabanı büyük olsaydı, şemanın prompt'ta tuttuğu yeri azaltmak için tablo seçimi yapılması gerekirdi. 200 tablolu ortam için plan [tasarım notundadır](docs/design_note.md).
+- Soruya göre örnek seçimi (BONUS-2) yoktur. Seçim yapmaya yetecek kadar örnek yok. Bu yüzden prompt'a her soruda aynı 10 soru-cevap örneği eklenir.
+
 **Çalıştırma**
 - Bir Anthropic API anahtarı ya da girişi gerekir. Yerel model desteği yoktur.
 - Süre sınırı her sorgu için ayrıdır. Bir sorunun toplam süresi sınırlı değildir.
@@ -213,7 +220,7 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 
 **Kişisel veri**
 - Soru metni modele gider. Soruya yazılan kişisel bilgi bilgisayardan çıkar.
-- Opus 5.6, verinin 30 gün saklanmasını gerektirir. İstisna, Anthropic'in sıfır saklama için uygun bulduğu kurumlardır.
+- Kontrolcünün kullandığı Opus 5.6, verinin 30 gün saklanmasını gerektirir. İstisna, Anthropic'in sıfır saklama için uygun bulduğu kurumlardır.
 - E-posta adresi kapalıdır, alan adı açıktır. Kişiye özel, nadir bir alan adı tek bir kişiyi gösterebilir.
 - Kötü niyetli bir SQL, bilerek hata verip vermeyerek modele küçük bir bilgi taşıyabilir. Modele sonuç satırı gitmez, ama sorgunun hata verdiği ve hatanın türü gider.
 - Modele giden örnek değerlerden biri kısa bir talimat içerebilir. Prompt bunu veri sayar, ama bu kesin bir koruma değildir. Asıl koruma yukarıdaki katmanlardır.
@@ -222,6 +229,7 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 - "Geçen ay" gerçek tarihe bağlıdır. Verilen veri yalnızca 2025'i kapsar. Bu yüzden böyle bir soru boş sonuç ya da 0 verebilir. Cevap, bugünün tarihini ve verinin aralığını yazar.
 - Kategori filtresi üç düzeyli ağaçta eksiksizdir. Daha derin bir ağaçta, ara kategorinin iki ya da daha çok düzey altındaki ürünler sayılmaz.
 - Tam yazımı bulunamayan bir kupon, şehir, kategori ya da iade nedeni için benzer tek değer kullanılabilir. Cevap kullanılan değeri yazar. Tek istisna: modelin yazdığı kısa bir kök başka bir kayıtlı değerin tam adıysa bu not yazılmaz.
+- "En çok hangi…" sorularında yalnızca birinci yazılır. Birincilikte eşitlik varsa cevap bunu göstermeyebilir.
 - 0,005'ten küçük değerler cevap metninde 0 görünür. `rows` alanında tam değer kalır.
 - 1000 satırdan uzun iki sonucu oylama yalnızca ilk 1000 satırla karşılaştırır.
 - "Fark etmez" gibi serbest bir metin, netleştirme sorusuna verilmiş cevap sayılır. Ajanlar bu metinle yeniden çalışır.

@@ -23,7 +23,7 @@ MODEL_REFUSED = "Güvenlik nedeniyle cevap verilmedi (refusal)."
 
 # Dolar / 1 milyon token: girdi, cevap, önbellekten okuma.
 # Kaynak: platform.claude.com/docs/en/about-claude/pricing (24 Aralık 2026).
-# İlk iki model bizim seçtiklerimizdir. Diğerleri API'nin onların yerine geçirebildiği modellerdir.
+# İlk iki model projenin kullandıklarıdır. Diğerleri API'nin onların yerine geçirebildiği modellerdir.
 PRICES = {
     "claude-opus-5-6": (4.0, 20.0, 0.20),
     "claude-sonnet-5-6": (2.0, 10.0, 0.10),
