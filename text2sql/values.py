@@ -18,6 +18,9 @@ from text2sql.views import attach_views, build_views
 SAMPLE_COUNT = 3   # modele gösterilen örnek sayısı
 SAMPLE_CHARS = 60  # daha uzun değer örnek olmaz, içinde talimat olabilir
 
+# Değeri aranabilen sütunlar ve kullanıcıya gösterilen adları.
+COLUMN_LABELS = {"category": "kategori", "coupon_code": "kupon", "reason": "iade nedeni", "city": "şehir"}
+
 # Her sütunun değerleri, en sık geçenden başlayarak.
 _VALUE_SQL = {
     "category": "SELECT k.name, COUNT(p.product_id) FROM v_categories k "
@@ -32,7 +35,7 @@ _ALL_ROWS = 100_000  # katalog okunurken satır sınırı
 @dataclass(frozen=True)
 class ValueFilter:
     name: str         # SQL'deki yer tutucu, örneğin "deger1"
-    column: str       # category, coupon_code, reason ya da city
+    column: str       # COLUMN_LABELS içindeki bir ad
     roots: list[str]  # aranan kısa kökler
 
 

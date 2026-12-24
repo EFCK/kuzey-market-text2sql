@@ -22,6 +22,11 @@ OPUS = "claude-opus-5-6"
 SONNET = "claude-sonnet-5-6"
 CHECKER_MODEL = OPUS
 
+EFFORT = "medium"      # modelin ne kadar düşüneceği, bütün çağrılarda aynıdır
+MAX_TOKENS = 16_000    # bir cevabın en fazla token sayısı, düşünme dahil
+API_TIMEOUT_S = 120    # bir API denemesinin en fazla süresi
+API_RETRIES = 2        # geçici API hatasında SDK'nın yeniden deneme sayısı
+
 
 @dataclass(frozen=True)
 class AgentSpec:
@@ -38,3 +43,6 @@ AGENTS: dict[str, AgentSpec] = {spec.id: spec for spec in (
     AgentSpec("A5", SONNET, "divide"),
     AgentSpec("A6", SONNET, "plan"),
 )}
+
+DEFAULT_MODE = "single"  # seçenek verilmezse çalışan düzen
+SINGLE_AGENT = "A1"      # tek ajanlı düzende çalışan ajan
