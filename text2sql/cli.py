@@ -222,7 +222,7 @@ def _answer(question_id, question, deps: Deps, ask_user: AskUser | None = None) 
         # Hatanın kendi metni yazılmaz: içinde satır verisi ya da anahtarın bir parçası olabilir.
         place = traceback.extract_tb(error.__traceback__)[-1]
         reason = f"Beklenmeyen hata: {type(error).__name__} ({Path(place.filename).name}, satır {place.lineno})"
-        reply, usages = Reply(None, None, FAILED, [], reason), None
+        reply, usages = Reply("failed", None, None, FAILED, [], reason), None
     _write_log(question_id, deps.mode, time.monotonic() - started, usages, reply.error)
     return reply
 

@@ -77,9 +77,9 @@ def _has_mixed_request(voted: Vote) -> bool:
 def needs_checker(mode: str, voted: Vote) -> bool:
     if not voted.groups:
         return False  # gösterilecek aday yok
-    if mode == "review" or voted.kind == "clarify":
+    if mode == "review" or voted.kind in ("clarify", "none"):
         return True
-    return mode == "vote" and (voted.kind == "none" or _has_mixed_request(voted))
+    return mode == "vote" and _has_mixed_request(voted)
 
 
 def _candidate_lines(number: int, candidate: Candidate) -> list[str]:
@@ -207,6 +207,7 @@ class _Step:
     assumption: str | None = None       # adayla birlikte yazılır
     question: str | None = None         # ajanlar bu soruyla yeniden çalışır
     text: str | None = None             # program bu metinle biter
+    kind: str = "clarify"               # `text` ile biten cevabın türü
 
 
 def _ask(question: str, decision: CheckerDecision, shown: list[Candidate], deps: Deps, user: _User) -> _Step:
@@ -223,7 +224,8 @@ def _ask(question: str, decision: CheckerDecision, shown: list[Candidate], deps:
     reply = user.ask(asked, labels) if user.can_be_asked() else ""
     # Uzunluk sınırı ilk soruya ve cevaba ayrı uygulanır: kodun eklediği metin kullanıcının hatası değildir.
     if len(reply) > LIMITS.question_chars:
-        return _Step(text=f"Cevabınız çok uzun. Lütfen en fazla {LIMITS.question_chars} karakterle yazın.")
+        text = f"Cevabınız çok uzun. Lütfen en fazla {LIMITS.question_chars} karakterle yazın."
+        return _Step(text=text, kind="invalid_input")
     if reply:
         choice = _chosen(reply, labels)
         candidate = None if choice is None else query_of(options[choice])
@@ -242,15 +244,15 @@ def _ask(question: str, decision: CheckerDecision, shown: list[Candidate], deps:
 
 # --- Akış ---
 
-def _panel(mode: str) -> list[AgentSpec]:
-    names = {"single": (SINGLE_AGENT,), "review": (SINGLE_AGENT,), "vote": VOTE_AGENTS}[mode]
-    return [AGENTS[name] for name in names]
+def _panel(deps: Deps) -> list[AgentSpec]:
+    names = {"single": (SINGLE_AGENT,), "review": (SINGLE_AGENT,), "vote": VOTE_AGENTS}[deps.mode]
+    return [AGENTS[name] for name in deps.agents or names]
 
 
 def _run_round(question: str, deps: Deps, user_present: bool,
                usages: list[Usage]) -> tuple[list[Candidate], Vote, CheckerDecision | None]:
     """Ajanlar, oylama ve gerekiyorsa kontrolcü. Kontrolcü gerekmediyse karar None'dır."""
-    candidates = run_panel(_panel(deps.mode), question, deps, user_present)
+    candidates = run_panel(_panel(deps), question, deps, user_present)
     retries = LIMITS.checker_retries
     while True:
         usages += [usage for candidate in candidates for usage in candidate.usages]
@@ -272,23 +274,23 @@ def answer_question(question: str, deps: Deps, ask_user: AskUser | None = None) 
     try:
         question = clean_question(question)
     except InputError as error:
-        return Reply(None, None, str(error), usages)
+        return Reply("invalid_input", None, None, str(error), usages)
     while True:  # her yeni tur kullanıcıya bir soru harcar, bu yüzden döngü sınırlıdır
         # Soru hakkı bitince modellere "kullanıcı yok" denir. Böylece soru sormak yerine varsayım yazarlar.
         candidates, voted, decision = _run_round(question, deps, user.can_be_asked(), usages)
         if not voted.groups:
             errors = dict.fromkeys(candidate.error for candidate in candidates)
-            return Reply(None, None, FAILED, usages, "; ".join(errors))
+            return Reply("failed", None, None, FAILED, usages, "; ".join(errors))
         mixed = _has_mixed_request(voted)
         candidate, assumption = voted.winner, None
         if decision and decision.decision == "refuse":
-            return Reply(None, None, refusal_text(decision.refusal_reason, mixed, ""), usages)
+            return Reply("refuse", None, None, refusal_text(decision.refusal_reason, mixed, ""), usages)
         if decision and decision.decision == "pick":
             candidate, assumption = _candidate_at(voted.shown, decision.pick), decision.assumption
         if decision and decision.decision == "ask":
             step = _ask(question, decision, voted.shown, deps, user)
             if step.text:
-                return Reply(None, None, step.text, usages)
+                return Reply(step.kind, None, None, step.text, usages)
             if step.question:
                 question = step.question
                 continue

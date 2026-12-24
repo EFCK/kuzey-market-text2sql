@@ -540,6 +540,50 @@ def test_all_invalid_agents_need_no_checker(setup):
     assert (reply.error, reply.usages, len(model.calls)) == ("HTTP 500; HTTP 401", [USAGE], 3)
 
 
+# --- Ölçüm için: ajan seçimi ve cevap türü ---
+
+@pytest.mark.parametrize("mode,agents,callers", [
+    ("single", ("A4",), ["A4"]),
+    ("vote", ("A4", "A5", "A6"), ["A4", "A5"]),
+    ("review", ("A1", "A2", "A3"), ["A1", "A2", CHECKER]),  # ajanlar anlaşsa da kontrolcü çalışır
+])
+def test_chosen_agents_replace_the_panel(setup, mode, agents, callers):
+    deps, model = setup(mode=mode, checker=[PICK], **{name: [ORDERS] for name in agents})
+    assert answer_question("Kaç sipariş var?", replace(deps, agents=agents)).rows == [[2]]
+    assert sorted(model.callers) == callers
+
+
+def test_disagreement_goes_to_the_checker_in_every_mode(setup):
+    deps, model = setup(mode="single", A1=[ORDERS], A2=[PRODUCTS], A3=[RETURNS], checker=[decide("pick", pick=2)])
+    assert answer_question("Kaç sipariş var?", replace(deps, agents=("A1", "A2", "A3"))).rows == [[1]]
+
+
+@pytest.mark.parametrize("answer,decision,kind", [
+    (ORDERS, PICK, "query"),
+    (REFUSE, PICK, "refuse"),
+    (ORDERS, decide("refuse", refusal_reason="write"), "refuse"),
+    (CLARIFY, ASK, "clarify"),
+    (CLARIFY, ModelError("HTTP 500"), "clarify"),
+    (returned("kargo"), PICK, "not_found"),
+    (ModelError("HTTP 500"), None, "failed"),
+])
+def test_reply_has_a_kind(setup, answer, decision, kind):
+    deps, _ = setup(answer, decision, mode="review")
+    assert answer_question("Kaç sipariş var?", deps).kind == kind
+
+
+def test_bad_input_has_its_own_kind(setup):
+    deps, _ = setup(CLARIFY, ASK)
+    assert answer_question("", deps).kind == "invalid_input"
+    assert answer_question("Durum nasıl?", deps, User("a" * (LIMITS.question_chars + 1))).kind == "invalid_input"
+
+
+def test_error_after_choosing_a_value_is_a_failure(setup):
+    deps, _ = setup(returned("kargo", sql=f"{REASON_SQL} AND abs(-9223372036854775807 - 1) > 0"))
+    reply = answer_question("Kargo yüzünden kaç iade var?", deps, User("1"))
+    assert (reply.kind, reply.sql, reply.text) == ("failed", None, FAILED)
+
+
 # --- Kontrolcü ne zaman çalışır ---
 
 @pytest.mark.parametrize("mode,agents,checks", [

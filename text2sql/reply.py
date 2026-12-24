@@ -18,6 +18,7 @@ OTHER_QUESTIONS = "Satış, sipariş, ürün, müşteri ve iade verileri hakkın
 
 @dataclass(frozen=True)
 class Reply:
+    kind: str  # query, refuse, clarify, not_found (değer bulunamadı), failed ya da invalid_input
     sql: str | None
     rows: list | None
     text: str
@@ -100,18 +101,18 @@ def make_reply(question: str, candidate: Candidate, deps: Deps, usages: list[Usa
     """
     answer = candidate.answer
     if candidate.error:
-        return Reply(None, None, FAILED, usages, candidate.error)
+        return Reply("failed", None, None, FAILED, usages, candidate.error)
     if answer.type == "refuse":
-        return Reply(None, None, _refusal(question, answer, deps, mixed), usages)
+        return Reply("refuse", None, None, _refusal(question, answer, deps, mixed), usages)
     if answer.type == "clarify":
         asked, options = clarification(answer.message, answer.options, _sources(question, answer, deps))
-        return Reply(None, None, clarification_text(asked, options), usages)
+        return Reply("clarify", None, None, clarification_text(asked, options), usages)
     if candidate.missing:
         text = f"{not_found(candidate, question, deps)} {_stored_values(candidate.missing, deps)}"
-        return Reply(None, None, mask_emails(text), usages)
+        return Reply("not_found", None, None, mask_emails(text), usages)
     sources = _sources(question, answer, deps)
     assumptions = [*answer.assumptions, assumption or ""]
     text = render(answer.answer_template or "", answer.columns, candidate.result, assumptions, sources,
                   _notes(candidate, sources, deps))
     rows = [[mask_emails(value) for value in row] for row in candidate.result.rows]
-    return Reply(candidate.sql, rows, text, usages)
+    return Reply("query", candidate.sql, rows, text, usages)

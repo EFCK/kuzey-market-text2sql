@@ -25,6 +25,7 @@ class Deps:
     model: Model
     today: date
     mode: str
+    agents: tuple[str, ...] | None = None  # verilirse düzenin kendi ajanları yerine bunlar çalışır (ölçüm için)
 
 
 @dataclass
