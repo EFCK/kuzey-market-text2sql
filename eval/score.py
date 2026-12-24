@@ -3,14 +3,19 @@
     python eval/score.py --db VERITABANI --questions eval/questions.json --records eval/records/dev.jsonl
     python eval/score.py --db VERITABANI --questions eval/questions.json --results sonuclar.json --today 2026-01-15
 
-İlki bütün ajan düzenlerini karşılaştırır. İkincisi `ask.py --batch` çıktısını puanlar. O dosyada cevabın türü yoktur:
-SQL varsa sorgu, sabit ret metniyle başlıyorsa ret, "bulunamadı" ya da hata metniyse cevapsız, gerisi netleştirme
-sayılır. `--today`, ask.py'nin çalıştığı gündür. Yazılmazsa bugün alınır ve raporda belirtilir.
+İlki kaydedilmiş ajan düzenlerini karşılaştırır ve düzeni iki adımda seçer (Architecture 11): önce 11 normal
+düzenden biri, sonra kontrolcünün o düzende her soruda çalışıp çalışmayacağı.
+
+İkincisi `ask.py --batch` çıktısını puanlar. O dosyada cevabın türü yoktur: SQL varsa sorgu, sabit ret metniyle
+başlıyorsa ret, "bulunamadı" ya da hata metniyse cevapsız, gerisi netleştirme sayılır. Geçersiz girdi mesajı da
+netleştirme sayılır, ama soru setinde geçersiz soru yoktur. `--today`, ask.py'nin çalıştığı gündür. Yazılmazsa bugün
+alınır ve raporda belirtilir.
 """
 
 import argparse
 import json
 import re
+import shlex
 import sys
 from collections import Counter
 from contextlib import closing
@@ -21,8 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # betik proje klasörü dışından da çalışsın
 
-from eval.layouts import (AGENT_SETS, EVAL_TODAY, LAYOUTS, SINGLES, Layout, NotRecorded,
-                          RecordedModel, run_layout)
+from eval.layouts import EVAL_TODAY, LAYOUTS, NORMAL, SINGLES, Layout, NotRecorded, RecordedModel, run_layout
 from text2sql.cli import TURKEY
 from text2sql.database import QueryResult, execute, open_readonly
 from text2sql.guards import REFUSALS
@@ -139,7 +143,7 @@ class Score:
     rows: list | None
     calls: int | None = None    # cevabı gelen çağrılar, düzeltmeler ve kontroller dahil. None: bilinmiyor
     cost: float | None = None   # dolar. None: bilinmiyor
-    retries: int = 0            # kontrolcünün geri gönderme sayısı
+    retries: int | None = None  # kontrolcünün geri gönderme sayısı. None: bilinmiyor
 
 
 def states(text: str, must_state: list[str]) -> list[bool]:
@@ -184,13 +188,17 @@ def _score_layout(question: dict, reference: list | None, layout: Layout, db: Pa
 
 
 def score_records(questions: list, db: Path, catalog: Catalog, records: Path) -> Scores:
-    """Bir düzende bile kaydı eksik olan soru hiçbir düzende sayılmaz. Yoksa düzenler farklı sorularla ölçülürdü."""
+    """Hiç kaydedilmemiş düzen sonuçta yer almaz. Kaydedilmiş bir düzende bile eksiği olan soru hiçbir düzende sayılmaz.
+
+    Yoksa düzenler farklı sorularla ölçülürdü.
+    """
     model = RecordedModel(records)
-    scores: Scores = {layout.name: {} for layout in LAYOUTS}
+    layouts = [layout for layout in LAYOUTS if model.is_marked(layout, catalog)]
+    scores: Scores = {layout.name: {} for layout in layouts}
     for question in questions:
         reference = reference_rows(question, db, catalog, EVAL_TODAY)
         try:
-            found = {layout.name: _score_layout(question, reference, layout, db, catalog, model) for layout in LAYOUTS}
+            found = {layout.name: _score_layout(question, reference, layout, db, catalog, model) for layout in layouts}
         except NotRecorded:
             continue
         for name, score in found.items():
@@ -259,6 +267,12 @@ def _right(scores: dict[str, Score], ids: list[str]) -> str:
     return f"{sum(found)}/{len(found)}"
 
 
+def _retried(found: dict[str, Score]) -> int | str:
+    """Kontrolcünün en az bir kez geri gönderdiği soruların sayısı"""
+    retries = [score.retries for score in found.values()]
+    return "bilinmiyor" if None in retries else sum(count > 0 for count in retries)
+
+
 def _with_ids(ids: list[str]) -> str:
     return f"{len(ids)} ({', '.join(ids)})" if ids else "0"
 
@@ -270,7 +284,7 @@ def _ids(questions: list, **fields) -> list[str]:
 def general_tables(questions: list, scores: Scores) -> list[str]:
     layouts = [[name, _right(found, _ids(questions)), _right(found, _ids(questions, blind=False)),
                 _right(found, _ids(questions, blind=True)), _decimal(_mean([s.calls for s in found.values()]), 2),
-                _decimal(_mean([s.cost for s in found.values()]), 4), sum(s.retries > 0 for s in found.values())]
+                _decimal(_mean([s.cost for s in found.values()]), 4), _retried(found)]
                for name, found in scores.items()]
     levels = [[name, *(_right(found, _ids(questions, level=level)) for level in LEVELS)]
               for name, found in scores.items()]
@@ -283,19 +297,36 @@ def general_tables(questions: list, scores: Scores) -> list[str]:
     ]
 
 
-def checker_table(scores: Scores) -> str:
+def checker_effect(scores: Scores, normal: Layout, ids: list[str]) -> tuple[list[str], list[str]]:
+    """Kontrolcü her soruda çalışınca düzelen (yakaladığı) ve bozulan sorular. Yalnızca `ids` içindekilere bakılır."""
+    without, checked = scores[normal.name], scores[_checked(normal).name]
+    changed = [i for i in ids if i in without and (without[i].outcome == RIGHT) != (checked[i].outcome == RIGHT)]
+    return [i for i in changed if checked[i].outcome == RIGHT], [i for i in changed if without[i].outcome == RIGHT]
+
+
+def _checked(layout: Layout) -> Layout:
+    return Layout(layout.agents, "review")
+
+
+def checker_table(questions: list, scores: Scores) -> str:
     rows = []
-    for agents in AGENT_SETS:
-        mode = "single" if len(agents) == 1 else "vote"
-        name = Layout(agents, mode).name
-        without, checked = scores[name], scores[Layout(agents, "review").name]
-        right = {i: (without[i].outcome == RIGHT, checked[i].outcome == RIGHT) for i in without}
-        rows.append([name, _right(without, list(without)), _right(checked, list(checked)),
-                     _with_ids([i for i, pair in right.items() if pair == (False, True)]),
-                     _with_ids([i for i, pair in right.items() if pair == (True, False)])])
-    return _table("Kontrolcünün etkisi", ["Ajanlar", "Doğru, normal", "Doğru, her soruda kontrol", "Yakaladığı", "Bozduğu"],
-                  rows, "Yakaladığı: normal düzende yanlış, her soruda kontrolle doğru. Bozduğu: tersi. "
-                        "Oylamada normal düzen, ajanlar anlaşamazsa kontrolcüyü zaten çağırır.")
+    for normal in NORMAL:
+        name, checked = normal.name, _checked(normal).name
+        if name not in scores or checked not in scores:
+            continue
+        row = [name]
+        for blind in (False, True):
+            ids = _ids(questions, blind=blind)
+            row += [_right(scores[name], ids), _right(scores[checked], ids),
+                    *map(_with_ids, checker_effect(scores, normal, ids))]
+        rows.append(row)
+    if not rows:
+        return "## Kontrolcünün etkisi\n\nHiçbir düzen, kontrolcü her soruda çalışarak kaydedilmedi."
+    header = [f"{part}: {name}" for part in ("Açık", "Kör")
+              for name in ("doğru, normal", "doğru, kontrolle", "yakaladığı", "bozduğu")]
+    return _table("Kontrolcünün etkisi", ["Ajanlar", *header], rows,
+                  "Yakaladığı: normal düzende yanlış, her soruda kontrolle doğru. Bozduğu: tersi. Kör sütunlar karara "
+                  "girmez. Oylamada normal düzen, ajanlar anlaşamazsa kontrolcüyü zaten çağırır.")
 
 
 def _same_wrong_rows(wrong: dict[str, Score]) -> list[str]:
@@ -318,7 +349,7 @@ def _same_wrong_rows(wrong: dict[str, Score]) -> list[str]:
 def common_errors_table(questions: list, scores: Scores) -> str:
     rows = []
     for question_id in _ids(questions):
-        found = {layout.name: scores[layout.name].get(question_id) for layout in SINGLES}
+        found = {layout.name: scores.get(layout.name, {}).get(question_id) for layout in SINGLES}
         wrong = {name: score for name, score in found.items() if score and score.outcome != RIGHT}
         if len(wrong) >= len(SINGLES) / 2:
             rows.append([question_id, len(wrong), ", ".join(f"{name}: {score.outcome}" for name, score in wrong.items()),
@@ -327,20 +358,33 @@ def common_errors_table(questions: list, scores: Scores) -> str:
                   rows, "Altı tekli ajanın en az yarısının doğru cevaplamadığı sorular.")
 
 
-def selection_table(questions: list, scores: Scores) -> str:
+def selection_section(questions: list, scores: Scores, record_command: str) -> str:
+    """Architecture 11'deki iki adım. İkisi de yalnızca açık sorulara dayanır."""
     open_ids, blind_ids = _ids(questions, blind=False), _ids(questions, blind=True)
-    candidates = []
-    for name, found in scores.items():
-        opened = [found[i] for i in open_ids if i in found]
-        candidates.append((name, _mean([s.cost for s in opened]), sum(s.outcome == RIGHT for s in opened)))
-    if not any(i in found for found in scores.values() for i in open_ids):
+    missing = [layout.name for layout in NORMAL if layout.name not in scores]
+    if missing:
+        return (f"## Seçim\n\nKaydı olmayan normal düzenler var ({', '.join(missing)}), düzen seçilemez. "
+                f"Önce 1. adımı kaydedin:\n\n{record_command}")
+    if not any(i in scores[NORMAL[0].name] for i in open_ids):
         return "## Seçim\n\nPuanlanan açık soru yok, düzen seçilemez."
+    candidates = []
+    for layout in NORMAL:
+        opened = [scores[layout.name][i] for i in open_ids if i in scores[layout.name]]
+        candidates.append((layout.name, _mean([s.cost for s in opened]), sum(s.outcome == RIGHT for s in opened)))
     chosen = select(candidates)
     rows = [[f"**{name}**" if name == chosen else name, _decimal(cost, 4), _right(scores[name], open_ids),
              _right(scores[name], blind_ids)]
             for name, cost, _ in sorted(candidates, key=lambda c: (c[1] is None, c[1] or 0, -c[2]))]
-    note = (f"Seçilen düzen: {chosen}\n\nKural: en ucuz düzen varsayılandır. Daha pahalı bir düzen en az {MIN_GAIN} soru "
-            "fazla doğru yaparsa seçilir. Maliyet ve seçim yalnızca açık sorulara dayanır, kör sonuç doğrulama içindir.")
+    normal = next(layout for layout in NORMAL if layout.name == chosen)
+    if _checked(normal).name in scores:
+        caught, broken = (len(ids) for ids in checker_effect(scores, normal, open_ids))
+        verdict = "çalışır" if caught > broken else "çalışmaz"
+        second = f"2. adım: yakaladığı {caught}, bozduğu {broken}. Teslim edilen sistemde kontrolcü her soruda {verdict}."
+    else:
+        second = f"2. adım için kayıt gerekir. Önce tahmini gösteren komut:\n\n{record_command} --check {chosen}"
+    note = (f"1. adım: seçilen düzen {chosen}. En ucuz düzen varsayılandır. Daha pahalı bir düzen en az {MIN_GAIN} soru "
+            f"fazla doğru yaparsa seçilir.\n\n{second}\n\n2. adımın kuralı: yakaladığı bozduğundan fazlaysa kontrolcü "
+            "her soruda çalışmalıdır. İki adım da yalnızca açık sorulara dayanır, kör sonuç doğrulama içindir.")
     return _table("Seçim", ["Düzen", "Açık soru başına $", "Açık", "Kör"], rows, note)
 
 
@@ -356,17 +400,21 @@ def wrong_answers_table(questions: list, scores: Scores) -> str:
                   "Son sütunu insan doldurur: yanlış kural, yanlış tarih, yanlış birleştirme, yanlış yorum, teknik hata.")
 
 
-def report(questions: list, scores: Scores, source: str, today: date, compare: bool) -> str:
-    """`compare` ise düzenleri karşılaştıran tablolar da yazılır."""
-    scored = next(iter(scores.values()))
+def report(questions: list, scores: Scores, source: str, today: date, record_command: str | None) -> str:
+    """`record_command` yalnızca kayıtlar puanlanırken verilir. O zaman düzenleri karşılaştıran bölümler de yazılır."""
+    scored = next(iter(scores.values()), {})
+    head = [f"# Ölçüm: {source}", f"Puanlanan soru: {len(scored)}/{len(questions)}. Bugünün tarihi: {today}."]
     missing = [i for i in _ids(questions) if i not in scored]
-    head = [f"# Ölçüm: {source}", "", f"Puanlanan soru: {len(scored)}/{len(questions)}. Bugünün tarihi: {today}."]
     if missing:
-        head += ["", f"Kaydı eksik olduğu için hiçbir düzende sayılmayan sorular: {', '.join(missing)}"]
-    tables = general_tables(questions, scores)
-    if compare:
-        tables += [checker_table(scores), common_errors_table(questions, scores), selection_table(questions, scores)]
-    return "\n\n".join(["\n".join(head), *tables, wrong_answers_table(questions, scores)]) + "\n"
+        head.append(f"Kaydı eksik olduğu için hiçbir düzende sayılmayan sorular: {', '.join(missing)}")
+    parts = general_tables(questions, scores)
+    if record_command:
+        absent = [layout.name for layout in LAYOUTS if layout.name not in scores]
+        if absent:
+            head.append(f"Hiç kaydedilmediği için tablolarda olmayan düzenler: {', '.join(absent)}")
+        parts += [checker_table(questions, scores), common_errors_table(questions, scores),
+                  selection_section(questions, scores, record_command)]
+    return "\n\n".join([*head, *parts, wrong_answers_table(questions, scores)]) + "\n"
 
 
 # --- Komut satırı ---
@@ -389,12 +437,15 @@ def main(argv: list[str]) -> int:
     if args.markdown and args.markdown.suffix != ".md":  # yanlışlıkla başka bir dosyanın üzerine yazılmasın
         parser.error("--markdown .md ile bitmeli.")
     questions, catalog = json.loads(args.questions.read_text("utf-8")), Catalog.load(args.db)
+    command = None
     if args.records:
         today, scores = EVAL_TODAY, score_records(questions, args.db, catalog, path)
+        command = shlex.join(["python", "eval/record.py", "--db", str(args.db), "--questions", str(args.questions),
+                              "--out", str(args.records)])
     else:
         today = args.today or datetime.now(TURKEY).date()
         scores = score_results(questions, args.db, catalog, path, today)
-    text = report(questions, scores, path.name, today, compare=bool(args.records))
+    text = report(questions, scores, path.name, today, command)
     print(text, end="")
     if args.markdown:
         args.markdown.write_text(text, "utf-8")

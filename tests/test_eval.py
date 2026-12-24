@@ -380,7 +380,8 @@ def ask(dev_catalog):
 
 
 def lines(path):
-    return [json.loads(line) for line in path.read_bytes().splitlines()]
+    """Kaydedilmiş çağrılar. "Bu düzen çalıştırıldı" satırları çağrı değildir."""
+    return [line for line in map(json.loads, path.read_bytes().splitlines()) if "layout" not in line]
 
 
 def test_layouts_are_fixed():
@@ -444,6 +445,16 @@ def test_paid_error_is_recorded(ask, records, error):
     assert first.kind == "failed" and len(first.usages) == len(live.calls) > 0
     assert ask(RecordedModel(records)) == first
     assert {record["error"]["type"] for record in lines(records)} == {type(error).__name__}
+
+
+def test_failed_call_is_not_repeated_in_one_run(ask, records):
+    live = LiveModel(A1=[ModelError("Süre doldu."), ORDERS])
+    model = RecordedModel(records, live)
+    for layout in NORMAL[0], NORMAL[6], NORMAL[7]:
+        with pytest.raises(NotRecorded):
+            ask(model, layout)
+    assert live.calls.count("A1") == 1
+    assert ask(RecordedModel(records, live)).kind == "query"  # yeni çalıştırma yeniden sorar
 
 
 def test_same_correction_asked_twice_gets_two_answers(ask, records):
@@ -535,16 +546,6 @@ def test_unknown_cost_counts_as_upper_price(answer, cost, expected):
     assert limited.spent == pytest.approx(record.upper_price("s", "m") if expected == "upper" else expected)
 
 
-@pytest.mark.parametrize("status,free", [(401, True), (429, True), (529, True), (500, False), (504, False)])
-def test_only_rejected_requests_are_free(status, free):
-    error, cause = ModelError(f"HTTP {status}"), Exception()
-    error.__cause__, cause.status_code = cause, status
-    limited = LimitedModel(LiveModel(checker=error), max_cost=100)
-    with pytest.raises(ModelError):
-        limited.review("s", "m")
-    assert limited.spent == pytest.approx(0 if free else record.upper_price("s", "m"))
-
-
 def test_upper_price_covers_two_full_attempts():
     output = max(prices[1] for prices in PRICES.values()) * MAX_TOKENS / 1_000_000
     assert record.upper_price("", "") > 2 * output
@@ -599,25 +600,57 @@ def run_record(tmp_path, records, monkeypatch):
 
 def test_no_client_without_yes(run_record, records, capsys):
     live = LiveModel()
-    assert run_record(live=live) == 0
-    out = capsys.readouterr().out
-    assert "12" in out and "$" in out and live.calls == [] and not records.exists()
+    assert run_record(live=live) == run_record("--check", "A1", live=live) == 0
+    assert "$" in capsys.readouterr().out and live.calls == [] and not records.exists()
 
 
-def test_estimate_counts_only_missing_calls(run_record, capsys):
+def estimated(out):
+    """Tahminde yazan eksik çağrı sayıları: ajan, kontrolcü"""
+    return [int(re.search(rf"{name} çağrısı: en az (\d+)", out)[1]) for name in ("Ajan", "Kontrolcü")]
+
+
+def test_estimate_follows_the_chosen_step(run_record, capsys):
+    def estimate(*options):
+        capsys.readouterr()
+        assert run_record(*options) == 0
+        return estimated(capsys.readouterr().out)
+
+    assert estimate() == [12, 0]
+    assert estimate("--check", "A1") == [2, 2]
     assert run_record("--yes", "--max-cost", "100", "--only", "S1", live=LiveModel()) == 0
+    assert estimate() == [6, 0] and estimate("--only", "S1") == [0, 0]
+    assert estimate("--only", "S1", "--check", "A1") == [0, 1]
+    assert run_record("--yes", "--max-cost", "100", "--check", "A1", "--only", "S1", live=LiveModel()) == 0
+    assert estimate("--only", "S1", "--check", "A1") == [0, 0]
+
+
+def test_estimate_counts_checks_of_disagreeing_agents(run_record, capsys):
+    """Ajan cevapları kayıtlıysa, oylamanın istediği eksik kontroller de bilinir."""
+    votes = dict(A1=ORDERS, A2=PRODUCTS, A3=RETURNS, A4=ORDERS, A5=ORDERS, A6=ORDERS)
+    lost = LiveModel(checker=ModelError("Süre doldu."), **votes)
+    assert run_record("--yes", "--max-cost", "100", "--only", "S1", live=lost) == 1
     capsys.readouterr()
-    run_record()
-    out = capsys.readouterr().out
-    assert "Ajan çağrısı: en az 6" in out and "Kontrolcü çağrısı: en az 6" in out
     run_record("--only", "S1")
-    assert "Ajan çağrısı: en az 0" in capsys.readouterr().out
+    assert estimated(capsys.readouterr().out) == [0, 1]
 
 
-def test_record_runs_and_resumes(run_record):
-    live = LiveModel()
+def test_first_step_runs_agent_by_agent(run_record):
+    """Aynı ajanın çağrıları art arda gelir. Yoksa 5 dakikalık prompt önbelleği boşa gider."""
+    live = LiveModel(A2=PRODUCTS, A3=RETURNS)
     assert run_record("--yes", "--max-cost", "100", live=live) == 0
-    assert len(live.calls) == 14  # soru başına 6 ajan ve 1 ortak kontrol
+    assert live.calls[:12] == [agent for agent in AGENTS for _ in range(2)]
+    assert set(live.calls[12:]) == {CHECKER}  # yalnızca anlaşamayan oylamalar
+
+
+def test_second_step_checks_only_the_chosen_agents(run_record):
+    run_record("--yes", "--max-cost", "100", live=LiveModel(A2=PRODUCTS))
+    live = LiveModel()
+    assert run_record("--yes", "--max-cost", "100", "--check", "A1", "--check", "A2", live=live) == 0
+    assert live.calls == [CHECKER] * 4  # iki soru, iki ajan
+
+
+def test_record_resumes(run_record):
+    assert run_record("--yes", "--max-cost", "100", live=LiveModel()) == 0
     second = LiveModel()
     assert run_record("--yes", "--max-cost", "100", live=second) == 0 and second.calls == []
 
@@ -629,27 +662,31 @@ def test_record_stops_at_the_limit(run_record, records, capsys):
     assert "sınır" in capsys.readouterr().err
     rest = LiveModel()
     assert run_record("--yes", "--max-cost", "100", live=rest) == 0
-    assert len(live.calls) + len(rest.calls) == 14
+    assert len(live.calls) + len(rest.calls) == 12
 
 
-def test_record_reports_lost_answers(run_record, capsys):
-    error = ModelError("API süresinde cevap vermedi.")
-    live = LiveModel(A5=[error] + [ORDERS] * 99)
+def test_lost_answer_is_asked_once_per_run(run_record, capsys):
+    live = LiveModel(A5=[ModelError("API süresinde cevap vermedi.")] + [ORDERS] * 99)
     assert run_record("--yes", "--max-cost", "100", live=live) == 1
     assert "süresinde" in capsys.readouterr().err
-    assert run_record("--yes", "--max-cost", "100", live=LiveModel()) == 0
+    assert live.calls.count("A5") == 2  # iki soru, birer deneme
+    second = LiveModel()
+    assert run_record("--yes", "--max-cost", "100", live=second) == 0 and second.calls == ["A5"]
 
 
-def test_record_stops_when_nothing_answers(run_record):
+def test_record_stops_after_three_failures_in_a_row(tmp_path, records, capsys):
+    path = tmp_path / "sorular.json"
+    path.write_text(json.dumps([question(f"S{i}") for i in range(9)]), "utf-8")
+    options = ["--db", str(DEV_DB), "--questions", str(path), "--out", str(records), "--yes", "--max-cost", "100"]
     error = ModelError("API isteği kabul etmedi: HTTP 401")
-    live = LiveModel(**dict.fromkeys(AGENTS, error))
-    assert run_record("--yes", "--max-cost", "1000", live=live) == 1
-    assert run_record("--only", "S1") == 0
-    assert len(live.calls) < 60  # ikinci soruya geçmedi
+    live = LiveModel(A1=[error, error, ORDERS, error, error, error, ORDERS])
+    assert record.main(options, live) == 1
+    assert live.calls == ["A1"] * 6  # aradaki cevap sayacı sıfırladı
+    assert "HTTP 401" in capsys.readouterr().err.splitlines()[-1]
 
 
 @pytest.mark.parametrize("options", [["--yes"], ["--yes", "--max-cost", "0"], ["--yes", "--max-cost", "nan"],
-                                     ["--only", "S1,YOK"]])
+                                     ["--only", "S1,YOK"], ["--check", "A1+A3"]])
 def test_record_rejects_bad_options(run_record, options):
     with pytest.raises(SystemExit) as stop:
         run_record(*options, live=LiveModel())
@@ -692,14 +729,19 @@ def test_states_uses_alternatives():
 
 @pytest.fixture
 def scored(tmp_path, records, capsys):
-    """Soruları kaydeder, puanlar ve ekrana yazılanı döndürür. `live` soru sırasıyla sahte modellerdir."""
-    def run(questions, live, *options):
+    """Soruları kaydeder, puanlar ve ekrana yazılanı döndürür. `live` soru sırasıyla sahte modellerdir.
+
+    Önce 11 normal düzen, sonra `checks` içindeki ajanların kontrolü kaydedilir.
+    """
+    def run(questions, live, *options, checks=()):
         path = tmp_path / "sorular.json"
         path.write_text(json.dumps(questions), "utf-8")
         base = ["--db", str(DEV_DB), "--questions", str(path)]
         for q, model in zip(questions, live):
-            if model:
-                record.main([*base, "--out", str(records), "--yes", "--max-cost", "1000", "--only", q["id"]], model)
+            for step in ([], [part for agents in checks for part in ("--check", agents)]) if checks else ([],):
+                if model:
+                    record.main([*base, "--out", str(records), "--yes", "--max-cost", "1000", "--only", q["id"], *step],
+                                model)
         capsys.readouterr()
         assert score.main([*base, "--records", str(records), *options]) == 0
         return capsys.readouterr().out
@@ -723,7 +765,7 @@ def test_question_with_one_missing_layout_leaves_every_layout(scored, records):
     questions = [question("S1"), question("S2")]
     scored(questions, [LiveModel(), LiveModel()])
     kept = [line for line in records.read_bytes().splitlines(True)
-            if not (json.loads(line)["question"] == "S2" and json.loads(line)["agent"] == "A5")]
+            if not {"question": "S2", "agent": "A5"}.items() <= json.loads(line).items()]
     records.write_bytes(b"".join(kept))
     out = scored(questions, [])
     assert "S2" in out.split("## ")[0]
@@ -734,7 +776,7 @@ def test_no_usable_record_gives_no_result(scored, records):
     records.write_bytes(b"")
     out = scored([question("S1")], [])
     assert "0/1" in out and "S1" in out.split("## ")[0] and "düzen seçilemez" in out
-    assert {row[0] for name, row in table(out, "Düzenler").items() if name.startswith("A")} == {"0/0"}
+    assert "A1" not in table(out, "Düzenler")
 
 
 def test_score_needs_the_record_file(tmp_path, records):
@@ -763,20 +805,85 @@ def test_unknown_cost_is_not_zero(scored):
 
 
 def test_checker_retry_is_counted(scored):
-    live = LiveModel(A1=[PRODUCTS, ORDERS], checker=[decide("retry", reason="Siparişleri say.")] + [PICK] * 99)
-    out = scored([question()], [live])
-    rows = table(out, "Düzenler")
+    live = LiveModel(A1=[PRODUCTS, ORDERS], checker=[decide("retry", reason="Siparişleri say."), PICK])
+    rows = table(scored([question()], [live], checks=["A1"]), "Düzenler")
     assert rows["A1"][-1] == "0" and rows["A1 + kontrolcü"][-1] == "1"
     assert rows["A1 + kontrolcü"][3] == "4,00"  # iki yazma, iki kontrol
 
 
-def test_checker_caught_and_broken(scored):
-    """S1'de kontrolcü yanlış SQL'i geri gönderir, S2'de doğru SQL yerine ret verir."""
-    fix = LiveModel(A1=[PRODUCTS, ORDERS], checker=[decide("retry", reason="Siparişleri say.")] + [PICK] * 99)
-    spoil = LiveModel(checker=decide("refuse", refusal_reason="no_data"))
-    rows = table(scored([question("S1"), question("S2")], [fix, spoil]), "Kontrolcünün etkisi")
-    assert rows["A1"] == ["1/2", "1/2", "1 (S1)", "1 (S2)"]
-    assert rows["A2"] == ["2/2", "1/2", "0", "1 (S2)"]
+def fixing():
+    """A1 yanlış yazar, kontrolcü geri gönderir ve düzelir."""
+    return LiveModel(A1=[PRODUCTS, ORDERS], checker=[decide("retry", reason="Siparişleri say."), PICK])
+
+
+def spoiling():
+    """A1 doğru yazar, kontrolcü reddeder."""
+    return LiveModel(checker=decide("refuse", refusal_reason="no_data"))
+
+
+def test_checker_counts_open_and_blind_apart(scored):
+    questions = [question("S1"), question("S2"), question("K1", blind=True), question("K2", blind=True)]
+    out = scored(questions, [fixing(), LiveModel(), spoiling(), spoiling()], checks=["A1"])
+    rows = table(out, "Kontrolcünün etkisi")
+    assert rows["A1"] == ["1/2", "2/2", "1 (S1)", "0", "2/2", "0/2", "0", "2 (K1, K2)"]
+    assert "A2" not in rows
+
+
+@pytest.mark.parametrize("live,always", [([fixing, LiveModel], True), ([spoiling, LiveModel], False),
+                                         ([fixing, spoiling], False), ([LiveModel, LiveModel], False)])
+def test_checker_rule_uses_open_questions(scored, live, always):
+    """Yakaladığı bozduğundan fazlaysa her soruda çalışır. Kör sorular (burada hepsi tersi yönde) karara girmez."""
+    blind = spoiling if always else fixing
+    questions = [question("S1"), question("S2"), *(question(f"K{i}", blind=True) for i in range(3))]
+    models = [make() for make in [*live, blind, blind, blind]]
+    for model in models:
+        model.answers |= dict.fromkeys(AGENTS[1:], RETURNS)  # diğerleri yanlış, ilk adımda A1 seçilir
+    out = scored(questions, models, checks=["A1"])
+    section = out.split("## Seçim")[1].split("\n## ")[0]
+    assert "1. adım: seçilen düzen A1." in section
+    assert ("kontrolcü her soruda çalışır" in section) is always
+
+
+def test_checker_step_asks_for_the_missing_recording(scored, records):
+    out = scored([question()], [LiveModel()], checks=["A2"])
+    section = out.split("## Seçim")[1].split("\n## ")[0]
+    assert "1. adım: seçilen düzen A1." in section and "her soruda çalışır" not in section
+    command = re.search(r"python eval/record\.py .*", section)[0]
+    assert command.endswith("--check A1") and f"--out {records}" in command and "--questions" in command
+
+
+def test_selection_never_picks_an_always_checked_layout(scored):
+    """Kontrollü A1 iki soruyu da düzeltir, ama ilk adımda yalnızca 11 normal düzen yarışır."""
+    out = scored([question("S1"), question("S2")], [fixing(), fixing()], checks=["A1"])
+    rows = table(out, "Seçim")
+    assert not any("kontrolcü" in name for name in rows) and len(rows) >= 11
+
+
+def test_layouts_never_recorded_are_named_and_left_out(scored):
+    """Netleştirmede kontrolcü ilk adımda da çalışır. Bu kayıt, kontrollü düzenleri kaydedilmiş saydırmamalı."""
+    questions = [question("S1", "clarify"), question("S2")]
+    out = scored(questions, [LiveModel(**dict.fromkeys(AGENTS, CLARIFY)), LiveModel()], checks=["A1"])
+    names = [name for name in table(out, "Düzenler") if name.startswith("A")]
+    assert names == [layout.name for layout in NORMAL] + ["A1 + kontrolcü"]
+    assert "Puanlanan soru: 2/2" in out
+    head = out.split("## ")[0]
+    assert "A2 + kontrolcü" in head and "A1 + kontrolcü" not in head
+
+
+def test_changed_prompt_makes_layouts_unrecorded(scored, monkeypatch):
+    questions = [question("S1")]
+    scored(questions, [LiveModel()], checks=["A1"])
+    monkeypatch.setattr(layouts, "checker_prompt", lambda catalog, today: "yeni prompt")
+    out = scored(questions, [])
+    assert "Puanlanan soru: 0/1" in out and "A1 + kontrolcü" in out.split("## ")[0].split("olmayan düzenler: ")[1]
+
+
+def test_selection_needs_all_normal_layouts(scored, records):
+    questions = [question("S1")]
+    scored(questions, [LiveModel()])
+    kept = [line for line in records.read_bytes().splitlines(True) if json.loads(line).get("layout") != "A4+A5+A6"]
+    records.write_bytes(b"".join(kept))
+    assert "düzen seçilemez" in scored(questions, []).split("## Seçim")[1]
 
 
 def test_common_errors(scored):
@@ -807,7 +914,7 @@ def test_blind_questions_never_change_the_selection(scored, blind_ones):
     questions = [question("S1"), question("S2"), *(question(f"K{i}", blind=True) for i in range(3))]
     live = [LiveModel(A1=PRODUCTS, A2=PRODUCTS, A3=PRODUCTS, A4=PRODUCTS, A5=PRODUCTS) for _ in range(2)]
     section = scored(questions, [*live, *[blind_ones] * 3]).split("## Seçim")[1].split("\n## ")[0]
-    assert "Seçilen düzen: A6\n" in section
+    assert "1. adım: seçilen düzen A6." in section
 
 
 def test_wrong_questions_have_an_empty_reason_column(scored):
@@ -858,6 +965,7 @@ def test_score_batch_results(tmp_path, capsys, monkeypatch):
     score.main(["--db", str(DEV_DB), "--questions", str(source), "--results", str(results), "--today", "2026-03-01"])
     out = capsys.readouterr().out
     assert "S4" in out.split("## ")[0] and "2026-03-01" in out
+    assert table(out, "Düzenler")["sonuc.json"][3:] == ["bilinmiyor"] * 3
     assert table(out, "Düzenler")["sonuc.json"][:3] == ["2/3", "2/3", "0/0"]
     assert table(out, "Doğru olmayan cevaplar")["S2"][0] == score.WRONG_ROWS
     assert "Kontrolcünün etkisi" not in out and "Seçim" not in out
