@@ -188,21 +188,20 @@ def _score_layout(question: dict, reference: list | None, layout: Layout, db: Pa
 
 
 def score_records(questions: list, db: Path, catalog: Catalog, records: Path) -> Scores:
-    """Hiç kaydedilmemiş düzen sonuçta yer almaz. Kaydedilmiş bir düzende bile eksiği olan soru hiçbir düzende sayılmaz.
+    """Kayıttan tamamlanabilen her cevabın puanı. Hiç kaydedilmemiş düzen sonuçta yer almaz.
 
-    Yoksa düzenler farklı sorularla ölçülürdü.
+    Eksik cevap yanlış sayılmaz, burada hiç bulunmaz. Hangi soruların sayılacağına her tablo kendisi karar verir.
     """
     model = RecordedModel(records)
     layouts = [layout for layout in LAYOUTS if model.is_marked(layout, catalog)]
     scores: Scores = {layout.name: {} for layout in layouts}
     for question in questions:
         reference = reference_rows(question, db, catalog, EVAL_TODAY)
-        try:
-            found = {layout.name: _score_layout(question, reference, layout, db, catalog, model) for layout in layouts}
-        except NotRecorded:
-            continue
-        for name, score in found.items():
-            scores[name][question["id"]] = score
+        for layout in layouts:
+            try:
+                scores[layout.name][question["id"]] = _score_layout(question, reference, layout, db, catalog, model)
+            except NotRecorded:
+                continue
     return scores
 
 
@@ -281,7 +280,37 @@ def _ids(questions: list, **fields) -> list[str]:
     return [q["id"] for q in questions if all(q[name] == value for name, value in fields.items())]
 
 
-def general_tables(questions: list, scores: Scores) -> list[str]:
+def _checked(layout: Layout) -> Layout:
+    return Layout(layout.agents, "review")
+
+
+def _part(scores: Scores, layouts: list[Layout]) -> Scores:
+    return {layout.name: scores[layout.name] for layout in layouts if layout.name in scores}
+
+
+def _complete(scores: Scores, ids: list[str]) -> list[str]:
+    """Bütün düzenlerde puanı olan sorular. Bir tablodaki düzenler ancak aynı sorularla karşılaştırılabilir."""
+    return [i for i in ids if all(i in found for found in scores.values())]
+
+
+def _coverage(counted: list[str], ids: list[str]) -> str:
+    """Tablonun üstüne yazılır: kaç soru sayıldı, hangileri dışarıda kaldı?"""
+    left_out = [i for i in ids if i not in counted]
+    text = f"Bu tabloda {len(counted)}/{len(ids)} soru sayıldı."
+    if not left_out:
+        return text
+    if counted and len(counted) < len(left_out):  # pilotta sayılanları yazmak daha kısadır
+        return f"{text} Yalnızca şunların kaydı tam: {', '.join(counted)}."
+    return f"{text} Kaydı eksik olduğu için sayılmayanlar: {', '.join(left_out)}."
+
+
+def general_tables(questions: list, all_scores: Scores, suffix: str = "") -> list[str]:
+    """`all_scores` içindeki düzenlerin üç tablosu. Bir düzende bile eksik olan soru bu tablolarda sayılmaz."""
+    if not all_scores:
+        return []
+    ids = _complete(all_scores, _ids(questions))
+    coverage = _coverage(ids, _ids(questions))
+    scores = {name: {i: found[i] for i in ids} for name, found in all_scores.items()}
     layouts = [[name, _right(found, _ids(questions)), _right(found, _ids(questions, blind=False)),
                 _right(found, _ids(questions, blind=True)), _decimal(_mean([s.calls for s in found.values()]), 2),
                 _decimal(_mean([s.cost for s in found.values()]), 4), _retried(found)]
@@ -290,43 +319,46 @@ def general_tables(questions: list, scores: Scores) -> list[str]:
               for name, found in scores.items()]
     counts = [(name, Counter(score.outcome for score in found.values())) for name, found in scores.items()]
     return [
-        _table("Düzenler", ["Düzen", "Doğru", "Açık", "Kör", "Ortalama çağrı", "Soru başına $", "Geri gönderilen soru"],
-               layouts, "Çağrı ve maliyet, düzen tek başına çalışsaydı yapacağı bütün çağrıları içerir."),
-        _table("Seviyelere göre doğru", ["Düzen", *LEVELS], levels),
-        _table("Sonuç türleri", ["Düzen", *OUTCOMES], [[name, *(found[o] for o in OUTCOMES)] for name, found in counts]),
+        _table(f"Düzenler{suffix}", ["Düzen", "Doğru", "Açık", "Kör", "Ortalama çağrı", "Soru başına $", "Geri gönderilen soru"],
+               layouts, f"{coverage} Çağrı ve maliyet, düzenin tek başına yapacağı bütün çağrıları içerir."),
+        _table(f"Seviyelere göre doğru{suffix}", ["Düzen", *LEVELS], levels, coverage),
+        _table(f"Sonuç türleri{suffix}", ["Düzen", *OUTCOMES],
+               [[name, *(found[o] for o in OUTCOMES)] for name, found in counts], coverage),
     ]
 
 
-def checker_effect(scores: Scores, normal: Layout, ids: list[str]) -> tuple[list[str], list[str]]:
-    """Kontrolcü her soruda çalışınca düzelen (yakaladığı) ve bozulan sorular. Yalnızca `ids` içindekilere bakılır."""
-    without, checked = scores[normal.name], scores[_checked(normal).name]
-    changed = [i for i in ids if i in without and (without[i].outcome == RIGHT) != (checked[i].outcome == RIGHT)]
+def checker_effect(without: dict[str, Score], checked: dict[str, Score], ids: list[str]) -> tuple[list, list]:
+    """Kontrolcü her soruda çalışınca düzelen (yakaladığı) ve bozulan sorular. `ids` iki düzende de tam olmalıdır."""
+    changed = [i for i in ids if (without[i].outcome == RIGHT) != (checked[i].outcome == RIGHT)]
     return [i for i in changed if checked[i].outcome == RIGHT], [i for i in changed if without[i].outcome == RIGHT]
 
 
-def _checked(layout: Layout) -> Layout:
-    return Layout(layout.agents, "review")
-
-
 def checker_table(questions: list, scores: Scores) -> str:
-    rows = []
-    for normal in NORMAL:
-        name, checked = normal.name, _checked(normal).name
-        if name not in scores or checked not in scores:
+    rows, notes = [], []
+    for layout in NORMAL:
+        pair = _part(scores, [layout, _checked(layout)])
+        if _checked(layout).name not in pair:
             continue
-        row = [name]
+        if layout.name not in pair:
+            notes.append(f"{_checked(layout).name} kayıtlı, ama karşılaştırılacağı normal {layout.name} düzeni "
+                         "kaydedilmemiş. Önce 1. adım gerekir.")
+            continue
+        without, checked = pair.values()
+        row = [layout.name]
         for blind in (False, True):
-            ids = _ids(questions, blind=blind)
-            row += [_right(scores[name], ids), _right(scores[checked], ids),
-                    *map(_with_ids, checker_effect(scores, normal, ids))]
-        rows.append(row)
+            ids = _complete(pair, _ids(questions, blind=blind))
+            row += [_right(without, ids), _right(checked, ids), *map(_with_ids, checker_effect(without, checked, ids))]
+        complete = _complete(pair, _ids(questions))
+        rows.append([*row, ", ".join(i for i in _ids(questions) if i not in complete)])
     if not rows:
-        return "## Kontrolcünün etkisi\n\nHiçbir düzen, kontrolcü her soruda çalışarak kaydedilmedi."
+        reason = "\n\n".join(notes) or "Hiçbir düzen, kontrolcü her soruda çalışarak kaydedilmedi."
+        return f"## Kontrolcünün etkisi\n\n{reason}"
     header = [f"{part}: {name}" for part in ("Açık", "Kör")
               for name in ("doğru, normal", "doğru, kontrolle", "yakaladığı", "bozduğu")]
-    return _table("Kontrolcünün etkisi", ["Ajanlar", *header], rows,
-                  "Yakaladığı: normal düzende yanlış, her soruda kontrolle doğru. Bozduğu: tersi. Kör sütunlar karara "
-                  "girmez. Oylamada normal düzen, ajanlar anlaşamazsa kontrolcüyü zaten çağırır.")
+    notes.append("Yakaladığı: normal düzende yanlış, her soruda kontrolle doğru. Bozduğu: tersi. Kör sütunlar karara "
+                 "girmez. Oylamada normal düzen, ajanlar anlaşamazsa kontrolcüyü zaten çağırır. İki düzenden birinde "
+                 "kaydı eksik olan soru o satırda sayılmaz ve son sütunda yazar.")
+    return _table("Kontrolcünün etkisi", ["Ajanlar", *header, "Sayılmayan sorular"], rows, "\n\n".join(notes))
 
 
 def _same_wrong_rows(wrong: dict[str, Score]) -> list[str]:
@@ -347,44 +379,64 @@ def _same_wrong_rows(wrong: dict[str, Score]) -> list[str]:
 
 
 def common_errors_table(questions: list, scores: Scores) -> str:
-    rows = []
-    for question_id in _ids(questions):
-        found = {layout.name: scores.get(layout.name, {}).get(question_id) for layout in SINGLES}
-        wrong = {name: score for name, score in found.items() if score and score.outcome != RIGHT}
+    singles, rows = _part(scores, SINGLES), []
+    ids = _complete(singles, _ids(questions)) if len(singles) == len(SINGLES) else []
+    for question_id in ids:
+        wrong = {name: found[question_id] for name, found in singles.items() if found[question_id].outcome != RIGHT}
         if len(wrong) >= len(SINGLES) / 2:
-            rows.append([question_id, len(wrong), ", ".join(f"{name}: {score.outcome}" for name, score in wrong.items()),
-                         ", ".join(_same_wrong_rows(wrong)) or "yok"])
-    return _table("Tekli ajanların ortak yanlışları", ["Soru", "Yanlış ajan", "Sonuçlar", "Aynı yanlış satırları verenler"],
-                  rows, "Altı tekli ajanın en az yarısının doğru cevaplamadığı sorular.")
+            outcomes = ", ".join(f"{name}: {score.outcome}" for name, score in wrong.items())
+            rows.append([question_id, len(wrong), outcomes, ", ".join(_same_wrong_rows(wrong)) or "yok"])
+    header = ["Soru", "Yanlış ajan", "Sonuçlar", "Aynı yanlış satırları verenler"]
+    note = f"{_coverage(ids, _ids(questions))} Altı tekli ajanın en az yarısının doğru cevaplamadığı sorular."
+    return _table("Tekli ajanların ortak yanlışları", header, rows, note)
+
+
+def _missing_open(questions: list, scores: Scores, layouts: list[Layout]) -> list[str]:
+    """Bu düzenlerin en az birinde kaydı eksik olan açık sorular. Hiç kaydedilmemiş düzende hepsi eksiktir."""
+    return [i for i in _ids(questions, blind=False) if any(i not in scores.get(layout.name, {}) for layout in layouts)]
+
+
+def _unfinished(verdict: str, missing: list[str], command: str) -> str:
+    return (f"Kayıt eksik, {verdict}. Eksik açık sorular: {', '.join(missing)}\n\nKaydı tamamlayan komut (önce tahmini "
+            f"gösterir, `--max-cost` ve `--yes` eklenince başlar):\n\n{command}")
+
+
+def _checker_verdict(questions: list, scores: Scores, chosen: Layout, record_command: str) -> str:
+    """2. adım: seçilen düzende kontrolcü her soruda çalışsın mı?"""
+    missing = _missing_open(questions, scores, [_checked(chosen)])
+    if missing:
+        return "2. adım: " + _unfinished("karar verilemez", missing, f"{record_command} --check {chosen.name}")
+    effect = checker_effect(scores[chosen.name], scores[_checked(chosen).name], _ids(questions, blind=False))
+    caught, broken = map(len, effect)
+    verdict = "çalışır" if caught > broken else "çalışmaz"
+    return f"2. adım: yakaladığı {caught}, bozduğu {broken}. Teslim edilen sistemde kontrolcü her soruda {verdict}."
 
 
 def selection_section(questions: list, scores: Scores, record_command: str) -> str:
-    """Architecture 11'deki iki adım. İkisi de yalnızca açık sorulara dayanır."""
-    open_ids, blind_ids = _ids(questions, blind=False), _ids(questions, blind=True)
-    missing = [layout.name for layout in NORMAL if layout.name not in scores]
-    if missing:
-        return (f"## Seçim\n\nKaydı olmayan normal düzenler var ({', '.join(missing)}), düzen seçilemez. "
-                f"Önce 1. adımı kaydedin:\n\n{record_command}")
-    if not any(i in scores[NORMAL[0].name] for i in open_ids):
-        return "## Seçim\n\nPuanlanan açık soru yok, düzen seçilemez."
+    """Architecture 11'deki iki adım. İkisi de yalnızca açık sorulara dayanır ve kayıt tam değilse karar vermez.
+
+    1. adım yalnızca 11 normal düzene bakar, bu yüzden yarım kalmış bir 2. adım onu değiştiremez.
+    """
+    open_ids, missing = _ids(questions, blind=False), _missing_open(questions, scores, NORMAL)
+    if missing or not open_ids:
+        reason = _unfinished("düzen seçilemez", missing, record_command) if missing else "Sette açık soru yok."
+        return f"## Seçim\n\n{reason}"
     candidates = []
     for layout in NORMAL:
-        opened = [scores[layout.name][i] for i in open_ids if i in scores[layout.name]]
+        opened = [scores[layout.name][i] for i in open_ids]
         candidates.append((layout.name, _mean([s.cost for s in opened]), sum(s.outcome == RIGHT for s in opened)))
     chosen = select(candidates)
+    ids = _complete(_part(scores, NORMAL), _ids(questions))
+    blind_ids = [i for i in ids if i not in open_ids]
     rows = [[f"**{name}**" if name == chosen else name, _decimal(cost, 4), _right(scores[name], open_ids),
              _right(scores[name], blind_ids)]
             for name, cost, _ in sorted(candidates, key=lambda c: (c[1] is None, c[1] or 0, -c[2]))]
-    normal = next(layout for layout in NORMAL if layout.name == chosen)
-    if _checked(normal).name in scores:
-        caught, broken = (len(ids) for ids in checker_effect(scores, normal, open_ids))
-        verdict = "çalışır" if caught > broken else "çalışmaz"
-        second = f"2. adım: yakaladığı {caught}, bozduğu {broken}. Teslim edilen sistemde kontrolcü her soruda {verdict}."
-    else:
-        second = f"2. adım için kayıt gerekir. Önce tahmini gösteren komut:\n\n{record_command} --check {chosen}"
+    second = _checker_verdict(questions, scores, next(layout for layout in NORMAL if layout.name == chosen),
+                              record_command)
     note = (f"1. adım: seçilen düzen {chosen}. En ucuz düzen varsayılandır. Daha pahalı bir düzen en az {MIN_GAIN} soru "
             f"fazla doğru yaparsa seçilir.\n\n{second}\n\n2. adımın kuralı: yakaladığı bozduğundan fazlaysa kontrolcü "
-            "her soruda çalışmalıdır. İki adım da yalnızca açık sorulara dayanır, kör sonuç doğrulama içindir.")
+            "her soruda çalışmalıdır. İki adım da yalnızca açık sorulara dayanır, kör sonuç doğrulama içindir.\n\n"
+            f"{_coverage(ids, _ids(questions))}")
     return _table("Seçim", ["Düzen", "Açık soru başına $", "Açık", "Kör"], rows, note)
 
 
@@ -397,24 +449,34 @@ def wrong_answers_table(questions: list, scores: Scores) -> str:
             if names:
                 rows.append([question_id, outcome, ", ".join(names), ""])
     return _table("Doğru olmayan cevaplar", ["Soru", "Sonuç", "Düzenler", "Hata nedeni (elle)"], rows,
+                  "Kaydı olan her cevap sayılır, kaydı eksik olanlar burada görünmez. "
                   "Son sütunu insan doldurur: yanlış kural, yanlış tarih, yanlış birleştirme, yanlış yorum, teknik hata.")
 
 
+def compare_layouts(questions: list, scores: Scores, record_command: str) -> list[str]:
+    """Kayıtlardan yazılan bölümler. Normal ve kontrollü düzenler ayrı tablodadır, çünkü ayrı adımlarda kaydedilir."""
+    normal, ids = _part(scores, NORMAL), _ids(questions)
+    complete = _complete(normal, ids) if len(normal) == len(NORMAL) else []
+    status = f"11 normal düzenin hepsinde kaydı tam olan soru: {len(complete)}/{len(ids)}."
+    if _missing_open(questions, scores, NORMAL):
+        status += " Kayıt eksik, henüz düzen seçilemez. Aşağıdaki tablolar yalnızca bilgi içindir."
+    absent = [layout.name for layout in LAYOUTS if layout.name not in scores]
+    if absent:
+        status += f"\n\nHiç kaydedilmediği için tablolarda olmayan düzenler: {', '.join(absent)}"
+    return [status, *general_tables(questions, normal),
+            *general_tables(questions, _part(scores, [_checked(layout) for layout in NORMAL]), ", her soruda kontrol"),
+            checker_table(questions, scores), common_errors_table(questions, scores),
+            selection_section(questions, scores, record_command)]
+
+
 def report(questions: list, scores: Scores, source: str, today: date, record_command: str | None) -> str:
-    """`record_command` yalnızca kayıtlar puanlanırken verilir. O zaman düzenleri karşılaştıran bölümler de yazılır."""
-    scored = next(iter(scores.values()), {})
-    head = [f"# Ölçüm: {source}", f"Puanlanan soru: {len(scored)}/{len(questions)}. Bugünün tarihi: {today}."]
-    missing = [i for i in _ids(questions) if i not in scored]
-    if missing:
-        head.append(f"Kaydı eksik olduğu için hiçbir düzende sayılmayan sorular: {', '.join(missing)}")
-    parts = general_tables(questions, scores)
+    """`record_command` yalnızca kayıtlar puanlanırken verilir. Yoksa tek bir sonuç dosyası puanlanıyordur."""
+    head = f"# Ölçüm: {source}\n\nBugünün tarihi: {today}."
     if record_command:
-        absent = [layout.name for layout in LAYOUTS if layout.name not in scores]
-        if absent:
-            head.append(f"Hiç kaydedilmediği için tablolarda olmayan düzenler: {', '.join(absent)}")
-        parts += [checker_table(questions, scores), common_errors_table(questions, scores),
-                  selection_section(questions, scores, record_command)]
-    return "\n\n".join([*head, *parts, wrong_answers_table(questions, scores)]) + "\n"
+        parts = compare_layouts(questions, scores, record_command)
+    else:
+        parts = general_tables(questions, scores)
+    return "\n\n".join([head, *parts, wrong_answers_table(questions, scores)]) + "\n"
 
 
 # --- Komut satırı ---

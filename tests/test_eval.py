@@ -617,6 +617,8 @@ def test_estimate_follows_the_chosen_step(run_record, capsys):
 
     assert estimate() == [12, 0]
     assert estimate("--check", "A1") == [2, 2]
+    # Üç ajandan ikisi, beş ajandan üçü her soruda çalışır.
+    assert estimate("--check", "A1+A2+A6") == [4, 2] and estimate("--check", "A1+A2+A3+A4+A5") == [6, 2]
     assert run_record("--yes", "--max-cost", "100", "--only", "S1", live=LiveModel()) == 0
     assert estimate() == [6, 0] and estimate("--only", "S1") == [0, 0]
     assert estimate("--only", "S1", "--check", "A1") == [0, 1]
@@ -755,10 +757,92 @@ def table(text, title):
     return {cells[0]: cells[1:] for cells in ([cell.strip() for cell in row.strip("|").split("|")] for row in rows)}
 
 
+def selection(out):
+    return out.split("## Seçim")[1].split("\n## ")[0]
+
+
+def commands(text):
+    return re.findall(r"python eval/record\.py .*", text)
+
+
 def test_missing_records_are_listed_not_scored(scored):
     out = scored([question("S1"), question("S2")], [LiveModel(), None])
-    assert "S2" in out.split("## ")[0]
+    assert "S2" in out.split("## Düzenler\n")[1].split("\n| ")[0]
     assert all(row[0] == "1/1" for name, row in table(out, "Düzenler").items() if name.startswith("A"))
+
+
+def test_pilot_shows_tables_but_chooses_nothing(scored, records):
+    """Pilot birkaç soruyu tam kaydeder. Tablolar okunur, ama seçim için bütün açık sorular gerekir."""
+    out = scored([question("S1"), question("S2"), question("K1", blind=True)], [LiveModel(), None, None])
+    assert "kaydı tam olan soru: 1/3" in out.split("## ")[0] and "henüz düzen seçilemez" in out.split("## ")[0]
+    assert table(out, "Düzenler")["A1"][0] == "1/1"
+    text = selection(out)
+    assert "Kayıt eksik, düzen seçilemez" in text and "S2" in text and "K1" not in text
+    assert "seçilen düzen" not in text and "|" not in text
+    [command] = commands(text)
+    assert command.endswith(f"--out {records}") and "--check" not in command
+
+
+def test_missing_blind_question_does_not_block_the_choice(scored):
+    out = scored([question("S1"), question("K1", blind=True)], [LiveModel(), None])
+    assert "1. adım: seçilen düzen A1." in selection(out)
+    assert "K1" in selection(out) and table(out, "Seçim")["**A1**"][1:] == ["1/1", "0/0"]
+
+
+def drop_last_check(records, question_id):
+    """Sorunun en son kontrolünü siler. İkinci adım yarıda kalmış gibi olur, birinci adımın kontrolleri kalır."""
+    kept = records.read_bytes().splitlines(True)
+    wanted = {"question": question_id, "agent": CHECKER}.items()
+    del kept[max(i for i, line in enumerate(kept) if wanted <= json.loads(line).items())]
+    records.write_bytes(b"".join(kept))
+
+
+def test_unfinished_second_step_never_changes_the_first(scored, records):
+    """A1, A2 ve A3 farklı ikişer soruda yanılır, üçlü oylama hepsini bilir: 6'ya karşı 4 doğru.
+
+    S1 sayılmasaydı fark 1 olur ve A1 seçilirdi.
+    """
+    questions = [question(f"S{i}") for i in range(1, 7)]
+    live = [LiveModel(A4=RETURNS, A5=RETURNS, A6=RETURNS, **{agent: PRODUCTS})
+            for agent in ("A1", "A1", "A2", "A2", "A3", "A3")]
+    before = scored(questions, live)
+    after = scored(questions, live, checks=["A1+A2+A3"])
+    drop_last_check(records, "S1")
+    half = scored(questions, [])
+    for out in (before, after, half):
+        assert "1. adım: seçilen düzen A1+A2+A3." in selection(out)
+        assert table(out, "Seçim") == table(before, "Seçim") and table(out, "Düzenler") == table(before, "Düzenler")
+    assert "Teslim edilen sistemde" in selection(after) and commands(selection(after)) == []
+    text = selection(half)
+    assert "Kayıt eksik, karar verilemez" in text and "S1" in text and "Teslim edilen sistemde" not in text
+    assert commands(text)[0].endswith("--check A1+A2+A3")
+    row = table(half, "Kontrolcünün etkisi")["A1+A2+A3"]
+    assert row[0] == "5/5" and row[-1] == "S1"
+    assert "S1" in half.split("## Düzenler, her soruda kontrol\n")[1].split("\n| ")[0]
+
+
+def test_another_unfinished_check_does_not_block_the_verdict(scored, records):
+    questions = [question("S1"), question("S2")]
+    live = [LiveModel(A2=counting("v_orders", "Sipariş sayısı: iptaller dahil.")) for _ in questions]
+    scored(questions, live, checks=["A1", "A2"])
+    drop_last_check(records, "S2")  # A2 düzeninin kontrolü
+    out = scored(questions, [])
+    assert "seçilen düzen A1." in selection(out) and "Teslim edilen sistemde" in selection(out)
+    rows = table(out, "Kontrolcünün etkisi")
+    assert rows["A1"][-1] == "" and rows["A2"][-1] == "S2"
+
+
+def test_checked_layout_without_its_normal_layout_is_named(tmp_path, records, capsys):
+    path = tmp_path / "sorular.json"
+    path.write_text(json.dumps([question()]), "utf-8")
+    base = ["--db", str(DEV_DB), "--questions", str(path)]
+    record.main([*base, "--out", str(records), "--yes", "--max-cost", "100", "--check", "A1"], LiveModel())
+    capsys.readouterr()
+    score.main([*base, "--records", str(records)])
+    out = capsys.readouterr().out
+    section = out.split("## Kontrolcünün etkisi")[1].split("\n## ")[0]
+    assert "A1 + kontrolcü" in section and "normal A1" in section and "Hiçbir düzen" not in section
+    assert table(out, "Düzenler, her soruda kontrol")["A1 + kontrolcü"][0] == "1/1"
 
 
 def test_question_with_one_missing_layout_leaves_every_layout(scored, records):
@@ -768,15 +852,14 @@ def test_question_with_one_missing_layout_leaves_every_layout(scored, records):
             if not {"question": "S2", "agent": "A5"}.items() <= json.loads(line).items()]
     records.write_bytes(b"".join(kept))
     out = scored(questions, [])
-    assert "S2" in out.split("## ")[0]
+    assert "S2" in out.split("## Düzenler\n")[1].split("\n| ")[0]
     assert {row[0] for name, row in table(out, "Düzenler").items() if name.startswith("A")} == {"1/1"}
 
 
 def test_no_usable_record_gives_no_result(scored, records):
     records.write_bytes(b"")
     out = scored([question("S1")], [])
-    assert "0/1" in out and "S1" in out.split("## ")[0] and "düzen seçilemez" in out
-    assert "A1" not in table(out, "Düzenler")
+    assert "0/1" in out and "düzen seçilemez" in out and "## Düzenler" not in out
 
 
 def test_score_needs_the_record_file(tmp_path, records):
@@ -806,9 +889,10 @@ def test_unknown_cost_is_not_zero(scored):
 
 def test_checker_retry_is_counted(scored):
     live = LiveModel(A1=[PRODUCTS, ORDERS], checker=[decide("retry", reason="Siparişleri say."), PICK])
-    rows = table(scored([question()], [live], checks=["A1"]), "Düzenler")
-    assert rows["A1"][-1] == "0" and rows["A1 + kontrolcü"][-1] == "1"
-    assert rows["A1 + kontrolcü"][3] == "4,00"  # iki yazma, iki kontrol
+    out = scored([question()], [live], checks=["A1"])
+    assert table(out, "Düzenler")["A1"][-1] == "0"
+    checked = table(out, "Düzenler, her soruda kontrol")["A1 + kontrolcü"]
+    assert checked[-1] == "1" and checked[3] == "4,00"  # iki yazma, iki kontrol
 
 
 def fixing():
@@ -825,7 +909,7 @@ def test_checker_counts_open_and_blind_apart(scored):
     questions = [question("S1"), question("S2"), question("K1", blind=True), question("K2", blind=True)]
     out = scored(questions, [fixing(), LiveModel(), spoiling(), spoiling()], checks=["A1"])
     rows = table(out, "Kontrolcünün etkisi")
-    assert rows["A1"] == ["1/2", "2/2", "1 (S1)", "0", "2/2", "0/2", "0", "2 (K1, K2)"]
+    assert rows["A1"] == ["1/2", "2/2", "1 (S1)", "0", "2/2", "0/2", "0", "2 (K1, K2)", ""]
     assert "A2" not in rows
 
 
@@ -863,9 +947,9 @@ def test_layouts_never_recorded_are_named_and_left_out(scored):
     """Netleştirmede kontrolcü ilk adımda da çalışır. Bu kayıt, kontrollü düzenleri kaydedilmiş saydırmamalı."""
     questions = [question("S1", "clarify"), question("S2")]
     out = scored(questions, [LiveModel(**dict.fromkeys(AGENTS, CLARIFY)), LiveModel()], checks=["A1"])
-    names = [name for name in table(out, "Düzenler") if name.startswith("A")]
-    assert names == [layout.name for layout in NORMAL] + ["A1 + kontrolcü"]
-    assert "Puanlanan soru: 2/2" in out
+    assert [name for name in table(out, "Düzenler") if name[0] == "A"] == [layout.name for layout in NORMAL]
+    assert [name for name in table(out, "Düzenler, her soruda kontrol") if name[0] == "A"] == ["A1 + kontrolcü"]
+    assert "hepsinde kaydı tam olan soru: 2/2" in out
     head = out.split("## ")[0]
     assert "A2 + kontrolcü" in head and "A1 + kontrolcü" not in head
 
@@ -875,7 +959,7 @@ def test_changed_prompt_makes_layouts_unrecorded(scored, monkeypatch):
     scored(questions, [LiveModel()], checks=["A1"])
     monkeypatch.setattr(layouts, "checker_prompt", lambda catalog, today: "yeni prompt")
     out = scored(questions, [])
-    assert "Puanlanan soru: 0/1" in out and "A1 + kontrolcü" in out.split("## ")[0].split("olmayan düzenler: ")[1]
+    assert "kaydı tam olan soru: 0/1" in out and "A1 + kontrolcü" in out.split("## ")[0].split("olmayan düzenler: ")[1]
 
 
 def test_selection_needs_all_normal_layouts(scored, records):
@@ -964,7 +1048,7 @@ def test_score_batch_results(tmp_path, capsys, monkeypatch):
     capsys.readouterr()
     score.main(["--db", str(DEV_DB), "--questions", str(source), "--results", str(results), "--today", "2026-03-01"])
     out = capsys.readouterr().out
-    assert "S4" in out.split("## ")[0] and "2026-03-01" in out
+    assert "S4" in out.split("\n| ")[0] and "2026-03-01" in out
     assert table(out, "Düzenler")["sonuc.json"][3:] == ["bilinmiyor"] * 3
     assert table(out, "Düzenler")["sonuc.json"][:3] == ["2/3", "2/3", "0/0"]
     assert table(out, "Doğru olmayan cevaplar")["S2"][0] == score.WRONG_ROWS

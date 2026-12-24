@@ -102,7 +102,14 @@ def _missing(questions: list, layouts: list[Layout], db: Path, catalog: Catalog,
     """
     model, missing = RecordedModel(records), set()  # düzenler çağrıları paylaşır, küme her çağrıyı bir kez sayar
     for layout in layouts:
+        first_agents = layout.agents[:len(layout.agents) // 2 + 1]  # bunlar her soruda çalışır (pipeline.run_panel)
         for question in questions:
+            for agent_id in first_agents:
+                try:
+                    run_layout(question, Layout((agent_id,), "single"), db, catalog, model)
+                except NotRecorded as error:
+                    if error.agent_id == agent_id:
+                        missing.add((agent_id, error.key))
             try:
                 run_layout(question, layout, db, catalog, model)
             except NotRecorded as error:
