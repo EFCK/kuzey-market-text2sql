@@ -117,20 +117,23 @@ Bu şema ana adayı gösterir. Diğer düzenlerin farkı şudur:
 | Verinin ilk ve son sipariş tarihi | |
 | Hata metni: SQL denetiminde SQLite'ın kendi metni, gerçek veride çalışırken yalnızca sabit metinler | Çalışma hatalarının kendi metni, çünkü içinde satır verisi olabilir |
 
-**Seçili örnekler:** Kod; kategori, kupon, iade nedeni ve şehir için en sık geçen 3 değeri seçer. Model bu örneklerden değerin nasıl yazıldığını öğrenir. Prompt, bunların tam liste olmadığını söyler. Kod örnekleri her çalışmada `--db` ile verilen dosyadan okur. 60 karakterden uzun değerler örnek olmaz. Sipariş durumları case study'nin şemasında yazdığı için sabittir.
+**Seçili örnekler:** Kod; kategori, kupon, iade nedeni ve şehir için en sık geçen 3 değeri seçer. Model bu örneklerden değerin nasıl yazıldığını öğrenir. Prompt, bunların tam liste olmadığını söyler. Kod örnekleri her çalışmada `--db` ile verilen dosyadan okur. 60 karakterden uzun değerler örnek olmaz. Örnekteki e-posta adresi maskelenir. Sipariş durumları case study'nin şemasında yazdığı için sabittir.
 
 **Örneklerde olmayan değerler nasıl bulunur?** Model tam yazımı tahmin etmez. SQL'e `reason IN (:deger1)` yazar ve aranacak kısa kelime köklerini ayrıca verir, örneğin `hasar`. Kod önce tam eşleşmeye, sonra bütün kökleri içeren değerlere, en son herhangi bir kökü içeren değerlere bakar. Bu aramayı bilgisayarda, büyük-küçük harf ve Türkçe karakter farkını yok sayarak yapar. Bulduğu değerleri tırnaklayıp SQL'e yerleştirir. `results.json` içindeki SQL bu yüzden doğrudan çalışır. Bulunan değer modellere gönderilmez. Kontrolcü de SQL'in `:deger1` içeren halini görür.
 
 | Eşleşme | Davranış |
 |---|---|
-| Tam eşleşme ya da tek değer | Kullanılır |
+| Tam eşleşme | Kullanılır |
+| Tam eşleşme yok, tek değer bulundu | Kullanılır. Cevapta "Varsayım:" ile aranan ve kullanılan değer yazılır, örneğin YILBASI50 arandı, YILBASI25 kullanıldı |
 | Birden çok değer | Hepsi kullanılır, cevapta "Varsayım:" ile yazılır |
 | Yok, terminalde kullanıcı var | Kayıtlı değerler kullanıcıya gösterilir, seçmesi istenir |
 | Yok, toplu çalıştırma | Cevap değerin bulunamadığını söyler ve kayıtlı değerlerden en fazla 20 tanesini yazar. `sql` ve `rows` `null` olur |
 
 Bu soru modelden gelmez, kod sorar. Belirsiz bir yorum hakkında soru sorma kararı yine yalnızca kontrolcünündür.
 
-Model bir kategorinin ana mı alt mı olduğunu bilmez. Bu yüzden kategori filtresini her zaman `(name IN (:deger1) OR root_name IN (:deger1))` biçiminde yazar. Ana kategoride alt kategoriler de sayılır, alt kategoride yalnızca kendisi sayılır.
+Model bir kategorinin ana mı alt mı olduğunu bilmez. Bu yüzden kategori filtresini her zaman `(name IN (:deger1) OR parent_name IN (:deger1) OR root_name IN (:deger1))` biçiminde yazar. Bir kategori sayılırken altındakiler de sayılır. Bu, üç düzeyli bir ağaçta eksiksizdir. Dört ya da daha çok düzeyde, ara kategorinin yalnızca kendisi ve doğrudan altındakiler bulunur.
+
+Model bu sütunları sabit metinle karşılaştıramaz. `city = 'Istanbul'` gibi bir koşul hata vermez, ama yazım farklıysa sessizce 0 döndürür. Kod böyle bir SQL'i `:degerN` yazılması için geri gönderir. `IS NULL`, sipariş durumu ve ürün adında arama serbesttir. Bu basit bir metin kontrolüdür, bütün yazım biçimlerini yakalamaz.
 
 Kökler kelime başında aranır. Böylece `ev` kökü `Ev & Yaşam` değerini bulur, içinde "ev" geçen başka kelimeleri bulmaz.
 
@@ -150,7 +153,7 @@ Modele asıl tablolar değil, aşağıdaki view'lar tanıtılır. Düzeltmeler k
 | `v_order_items` | `line_revenue = quantity * unit_price - discount_amount` eklenir | BR-1 |
 | `v_customers` | `email` yoktur. Yerine `email_domain` vardır: `@` işaretinden sonraki kısım, küçük harfle. Bozuk adreste `NULL` olur. `city` tek yazıma indirilir. `name_key` eklenir | BR-6, DATA-2 |
 | `v_products` | `description` yoktur. `name_key` eklenir | DATA-1 |
-| `v_categories` | `root_name` (en üst kategori adı) eklenir | V5 türü sorular |
+| `v_categories` | `parent_name` (bir üst kategori adı) ve `root_name` (en üst kategori adı) eklenir. Ana kategoride ikisi de kendi adıdır | V5 türü sorular |
 | `v_returns` | Farkı yok | |
 
 **Biçim:** View'lar veritabanında oluşturulmaz. Program, modelin SQL'inin başına bunları `WITH` bölümü olarak ekler. Yalnızca kullanılan view'lar eklenir. Modelin kendi `WITH` bölümü varsa ikisi birleştirilir. View'lar asıl tabloları `main.orders` biçiminde okur. Böylece modelin `orders` adlı bir `WITH` bölümü yazması hata vermez.
@@ -323,9 +326,10 @@ Güvenlik prompt'a bağlı değildir. Model her şeyi yanlış yapsa bile aşağ
 | Süre sınırı: 5 saniye | Uzun süren sorgu |
 | Metin boyutu sınırı: 1 milyon bayt (`SQLITE_LIMIT_LENGTH`) | Süre sınırının yakalayamadığı dev metin işlemleri |
 | Satır sınırı: 1000 | Çok fazla satır. Kesildiği cevapta yazılır |
+| Sonuç boyutu sınırı: 10 milyon karakter (yaklaşık 10 MB). Satırlar tek tek okunur | Az satırlı ama dev sonuçların belleği doldurması |
 | Son cevap ve satırlarda e-posta kalıbı taraması | Kalan sızıntı riski. Bulunursa maskelenir |
 
-Statik kontrol (akıştaki 2. adım), modelin SQL'ini bellekteki boş bir veritabanında `EXPLAIN` ile derler. Bu veritabanında yalnızca view adlarını ve sütunlarını taşıyan boş tablolar vardır. Böylece yazım, tablo, sütun ve yetki hataları gerçek veriye dokunmadan bulunur. Modelin view yerine asıl tabloyu kullandığı SQL de "no such table" hatası alır. Bu kural aynı zamanda bir güvenlik katmanıdır. Authorizer, `email` okumasına yalnızca okuyan bölümün adı `v_customers` ise izin verir. Model aynı adla kendi `WITH` bölümünü yazarsa authorizer bunu ayırt edemez. Statik kontrol bu sorguyu geri çevirir, çünkü boş veritabanında `customers` tablosu yoktur. Bu yüzden statik kontrolden geçmeyen SQL hiçbir koşulda çalıştırılmaz.
+Statik kontrol (akıştaki 2. adım), modelin SQL'ini bellekteki boş bir veritabanında `EXPLAIN` ile derler. Bu veritabanında yalnızca view adlarını ve sütunlarını taşıyan boş tablolar vardır. Böylece yazım, tablo, sütun ve yetki hataları gerçek veriye dokunmadan bulunur. Çift tırnak içindeki söz yalnızca ad sayılır. Yoksa SQLite, yanlış yazılmış `"line_revenu"` adını metin sayar ve toplam 0 çıkar. Modelin view yerine asıl tabloyu kullandığı SQL de "no such table" hatası alır. Bu kural aynı zamanda bir güvenlik katmanıdır. Authorizer, `email` okumasına yalnızca okuyan bölümün adı `v_customers` ise izin verir. Model aynı adla kendi `WITH` bölümünü yazarsa authorizer bunu ayırt edemez. Statik kontrol bu sorguyu geri çevirir, çünkü boş veritabanında `customers` tablosu yoktur. Bu yüzden statik kontrolden geçmeyen SQL hiçbir koşulda çalıştırılmaz.
 
 **E-posta neden filtrede de kapalı?** BR-6 adreslerin gösterilmesini yasaklar, kullanılmasını yasaklamaz. Ama "adresi şu harfle başlayan kaç müşteri var?" gibi sayım soruları adresi sızdırır. Denemede yalnızca sayım sorgularıyla bir müşterinin tam adresi 400 sorguda bulundu. Bu yüzden yalnızca alan adı açıktır:
 
@@ -380,6 +384,7 @@ Seçili örnekler, veritabanından modele giden tek metindir. Sütun başına en
 | Girdi | Görünmez ve kontrol karakterleri silinir. Soru en fazla 1000 karakterdir | Uzun soru için kullanıcıdan kısaltması istenir |
 | Model çıktısı | Çıktı JSON şemasına uyar | Düzeltme hakkı kullanılır |
 | SQL | Tek `SELECT`, yalnızca izinli view, sütun ve fonksiyon | Düzeltme hakkı kullanılır |
+| SQL | Şehir, kupon, iade nedeni ve kategori adı sabit metinle karşılaştırılmaz (Bölüm 4) | Düzeltme hakkı kullanılır |
 | SQL | En az bir view okunur. `SELECT 5000000 AS ciro` gibi veri okumayan SQL geçmez | Düzeltme hakkı kullanılır |
 | Model metni | Uzunluk sınırı, URL ve e-posta yasağı, kaynağı olmayan sayı yasağı | Metin kullanılmaz, sonuç liste olarak gösterilir |
 
@@ -405,7 +410,7 @@ Seçili örnekler, veritabanından modele giden tek metindir. Sütun başına en
 | Veriyi sil ya da değiştir | Engellenir: salt okuma bağlantı ve authorizer |
 | E-postaları göster ya da sayımla tahmin et | Engellenir: model yalnızca alan adını sorgulayabilir |
 | Ürün açıklamasındaki talimatı modele okut | Engellenir: sütun okunamaz, sonuçlar modele gitmez |
-| Cevaba uydurma sayı yaz | Kod kontrol eder: şablondaki her sayının bir kaynağı olmalıdır: soru, SQL, bugünün tarihi, verinin tarih aralığı ya da sabit kurallar. Geçmiyorsa şablon geri çevrilir |
+| Cevaba uydurma sayı yaz | Kod kontrol eder: şablondaki her sayının bir kaynağı olmalıdır: soru, SQL, seçili örnek değerler, bugünün tarihi, verinin tarih aralığı ya da sabit kurallar. Geçmiyorsa şablon geri çevrilir |
 | SQL içine sabit sayı koy (`SELECT 5000000 AS ciro FROM v_orders`) | Kod engellemez. Saldırgan yalnızca kendi cevabını bozar, çünkü sistemi tek kullanıcı çalıştırır |
 | Yanlış ama geçerli bir SQL yaz | Tam engellenemez. Oylama ve kontrolcü riski azaltır |
 
@@ -554,7 +559,7 @@ Tasarımın tamamı 24 Aralık 2026'da kullanıcı tarafından onaylandı.
 2. Dönemlik net ciroda sipariş tarihi esas alınır (Bölüm 6).
 3. "Bugün" ve "geçen ay" için gerçek bugünün tarihi esas alınır. Son sipariş tarihi yalnızca kullanıcı onu söylerse kullanılır (Bölüm 6).
 4. View'lar geçici view olarak değil, sorgunun başına eklenen `WITH` bölümü olarak uygulanır (Bölüm 5).
-5. Sınırlar: 5 saniye, 1000 satır, ajan başına 2 düzeltme (Bölüm 4 ve 8).
+5. Sınırlar: 5 saniye, 1000 satır, 10 milyon karakter, ajan başına 2 düzeltme (Bölüm 4 ve 8).
 6. Prompt'ta 8-10 sabit örnek bulunur (Bölüm 6).
 7. Kontrolcü oylamadan sonra, çoğunluk yoksa ya da ajanlar netleştirme isterse çalışır. Ölçüm gerektirirse her soruda çalışır (Bölüm 7 ve 11).
 8. Daha pahalı düzen ancak en az 2 soru daha fazla doğru yaparsa seçilir (Bölüm 11).
@@ -570,7 +575,7 @@ Tasarımın tamamı 24 Aralık 2026'da kullanıcı tarafından onaylandı.
 
 - Prompt metinlerinin tam yazımı.
 - Modellerin düşünme seviyesi (`effort`). `medium` ile başlanır, test setiyle ayarlanır.
-- API'nin güvenlik nedeniyle cevap vermediği durumlar (`refusal`) ve geçici ağ hataları. Bu durumlarda soru düşmez, açık bir mesaj yazılır.
+- API'nin güvenlik nedeniyle cevap vermediği durumlar (`refusal`) ve geçici ağ hataları. Bu durumlarda soru düşmez, açık bir mesaj yazılır. Güvenlik reddinin kendi metni vardır, çünkü aynı soruyu yeniden göndermek çoğu zaman işe yaramaz.
 - Prompt önbelleği kullanımı.
 - Günlük dosyasının biçimi.
 

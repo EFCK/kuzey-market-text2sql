@@ -20,7 +20,7 @@
 
 - **Karar:** 200 tablo prompt'a girmez. Veri sahipleri onaylı view'ları ve veri sözlüğünü hazırlar. Kod her soruda, kişinin yetkili olduğu view'lardan ilgili olanları seçer. Onaylanmamış her sütun kapalıdır.
 - **Bedel:** Yanlış view seçimi yeni bir hata türüdür ve ayrıca ölçülür.
-- **Kanıt:** Bugün 6 view'ın açıklaması yaklaşık 1.600 karakterdir. Aynı ayrıntıyla 200 tablo yaklaşık 54.000 karakter eder. Ayrıca verilen veritabanında bir ürün açıklaması gizli bir talimat içerir.
+- **Kanıt:** Bugün 6 view'ın açıklaması yaklaşık 1.700 karakterdir. Aynı ayrıntıyla 200 tablo yaklaşık 56.000 karakter eder. Ayrıca verilen veritabanında bir ürün açıklaması gizli bir talimat içerir.
 
 ## 4. SQL lehçesi
 
@@ -32,7 +32,7 @@
 
 - **Karar:** Sık sorulan sorular onaylı SQL ile cevaplanır. Diğer sorularda tek ajan çalışır, oylama yalnızca ölçüm yararını gösterirse açılır. Sabit kurallar prompt'un başında, seçilen view'lar sonunda durur. Böylece prompt önbelleği korunur.
 - **Bedel:** Soru yanlış onaylı SQL ile eşleşebilir. Cevap bu yüzden kullanılan tanımı yazar.
-- **Kanıt:** Prompt yaklaşık 17.000 karakterdir. Bunun yalnızca 1.600 karakteri view açıklamasıdır, kalanı sorudan soruya değişmez.
+- **Kanıt:** Prompt yaklaşık 18.000 karakterdir. Bunun yalnızca 1.700 karakteri view açıklamasıdır, kalanı sorudan soruya değişmez.
 
 ## Taşımadan önce
 

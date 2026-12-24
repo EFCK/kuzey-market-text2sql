@@ -1,7 +1,5 @@
 # Türkçe Soru → SQL → Cevap: Uygulama Planı
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Türkçe soruyu güvenli biçimde SQL'e çeviren, çalıştıran ve anlaşılır cevap veren `ask.py` programını, ölçümünü ve belgelerini teslim etmek.
 
 **Architecture:** Bulut ajanları view'lar üzerinde SQL ve cevap şablonu yazar. Kod SQL'i denetler, salt okuma bağlantıda çalıştırır, sonuçları oylar ve şablonu doldurur. Hiçbir model sorgu sonucunu görmez.
@@ -138,7 +136,7 @@ def test_attached_sql_runs_on_plain_connection(dev_db): ...  # düz sqlite3 bağ
   - `v_order_items`: `order_item_id, order_id, product_id, quantity, unit_price, discount_amount, line_revenue`
   - `v_customers`: `customer_id, full_name, name_key, city, email_domain, signup_date, is_deleted`
   - `v_products`: `product_id, name, name_key, category_id, list_price, is_active`
-  - `v_categories`: `category_id, name, parent_id, root_name`
+  - `v_categories`: `category_id, name, parent_id, parent_name, root_name`
   - `v_returns`: `return_id, order_item_id, return_date, quantity, reason, refund_amount`
   - `email_domain`: `CASE WHEN email LIKE '%_@_%' AND email NOT LIKE '%@%@%' THEN lower(substr(email, instr(email,'@')+1)) END`
   - Şehir eşleme 81 il adıyla yapılır. Listede olmayan şehir `trim` edilir.

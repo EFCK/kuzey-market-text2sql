@@ -48,7 +48,7 @@ export ANTHROPIC_API_KEY="anahtarınız"
 Anahtar yerine tarayıcıyla giriş de yapabilirsiniz:
 
 ```bash
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+ant auth login   # `ant` komutunun kurulumu: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
 İkisi birden varsa anahtar kullanılır.
@@ -171,7 +171,7 @@ flowchart TD
 1. Kod, SQL'i önce boş bir veritabanında derler. Asıl tabloları okuyan, değişiklik yapan ya da birden çok komut içeren SQL burada durur.
 2. Dosya salt okuma açılır ve `query_only` açıktır.
 3. SQLite yalnızca izinli sütunları ve fonksiyonları kullandırır.
-4. Bir sorgu en fazla 5 saniye sürer ve en fazla 1000 satır verir.
+4. Bir sorgu en fazla 5 saniye sürer. Sonuç en fazla 1000 satır ve yaklaşık 10 MB olabilir.
 5. Kod, cevaptaki ve satırlardaki e-posta adreslerini gizler.
 
 **Hiçbir model sorgu sonucunu görmez.** Müşteri verisi böylece API'ye gitmez. Verideki gizli bir talimat da sonuç yoluyla modele ulaşamaz. Verilen veritabanında bir ürün açıklaması böyle bir talimat içerir. Veritabanından modele yalnızca şunlar gider: siparişlerin tarih aralığı ve kategori, kupon, iade nedeni ve şehir için en sık geçen üçer değer.
@@ -220,6 +220,8 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 
 **Cevap**
 - "Geçen ay" gerçek tarihe bağlıdır. Verilen veri yalnızca 2025'i kapsar. Bu yüzden böyle bir soru boş sonuç ya da 0 verebilir. Cevap, bugünün tarihini ve verinin aralığını yazar.
+- Kategori filtresi üç düzeyli ağaçta eksiksizdir. Daha derin bir ağaçta, ara kategorinin iki ya da daha çok düzey altındaki ürünler sayılmaz.
+- Tam yazımı bulunamayan bir kupon, şehir, kategori ya da iade nedeni için benzer tek değer kullanılabilir. Cevap kullanılan değeri yazar. Tek istisna: modelin yazdığı kısa bir kök başka bir kayıtlı değerin tam adıysa bu not yazılmaz.
 - 0,005'ten küçük değerler cevap metninde 0 görünür. `rows` alanında tam değer kalır.
 - 1000 satırdan uzun iki sonucu oylama yalnızca ilk 1000 satırla karşılaştırır.
 - "Fark etmez" gibi serbest bir metin, netleştirme sorusuna verilmiş cevap sayılır. Ajanlar bu metinle yeniden çalışır.
