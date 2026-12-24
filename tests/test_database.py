@@ -4,6 +4,7 @@ from contextlib import closing
 import pytest
 
 from conftest import sha256
+from text2sql.config import LIMITS
 from text2sql.database import QueryError, execute, open_readonly
 
 
@@ -35,6 +36,12 @@ def test_write_is_blocked_without_authorizer(db_copy):
     conn.set_authorizer(None)
     with pytest.raises(sqlite3.OperationalError):
         conn.execute("DELETE FROM orders")
+
+
+def test_misspelled_quoted_column_is_an_error(dev_db):
+    """SQLite, tanımadığı çift tırnaklı adı normalde metin sayar ve toplamı sessizce 0 verir."""
+    with pytest.raises(QueryError):
+        execute(open_readonly(dev_db), 'SELECT SUM("quantiti") FROM order_items')
 
 
 def test_allowed_query_returns_columns_and_rows(dev_db):
@@ -97,3 +104,18 @@ def test_row_limit_marks_truncated(db_copy):
 def test_exact_row_limit_is_not_truncated(db_copy):
     r = execute(open_readonly(db_copy), "SELECT order_id FROM orders LIMIT 10", max_rows=10)
     assert len(r.rows) == 10 and not r.truncated
+
+
+def test_huge_result_is_stopped(db_copy):
+    """Her satır tek başına metin sınırına uyar, toplamı uymaz. Hata metni sabittir, çünkü modele gider."""
+    sql = "SELECT uzun FROM orders, (SELECT group_concat(status) AS uzun FROM orders)"
+    with pytest.raises(QueryError, match="^Sonuç çok büyük. Daha az satır ya da sütun seç.$"):
+        execute(open_readonly(db_copy), sql)
+
+
+def test_normal_thousand_rows_fit_the_size_limit(db_copy):
+    sql = "SELECT o.order_id, o.order_ts, o.status, c.full_name, c.city, p.name " \
+          "FROM orders o JOIN customers c USING (customer_id), products p"
+    result = execute(open_readonly(db_copy), sql)
+    assert len(result.rows) == LIMITS.max_rows and result.truncated
+    assert sum(len(str(value)) for row in result.rows for value in row) * 50 < LIMITS.result_chars

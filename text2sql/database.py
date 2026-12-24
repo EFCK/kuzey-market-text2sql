@@ -77,6 +77,8 @@ def open_readonly(path: Path) -> sqlite3.Connection:
     # as_uri(), yoldaki `?` ve `#` işaretlerini kodlar. Böylece yol `mode=ro` ayarını değiştiremez.
     conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     conn.execute("PRAGMA query_only = ON")
+    # Çift tırnak yalnızca ad içindir. Yoksa SQLite yanlış yazılmış "sutun" adını metin sayar ve toplam 0 çıkar.
+    conn.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
     # Bozuk kodlanmış metin hata vermez. Python'un o hatası metnin kendisini de yazar.
     conn.text_factory = lambda raw: raw.decode("utf-8", "replace")
     conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, LIMITS.sqlite_length)
@@ -93,15 +95,22 @@ def _error_text(error: Exception) -> str:
 
 def execute(conn: sqlite3.Connection, sql: str, *,
             timeout_s: float = LIMITS.timeout_s, max_rows: int = LIMITS.max_rows) -> QueryResult:
-    """Tek bir sorguyu süre ve satır sınırıyla çalıştırır. Her hata QueryError olur."""
+    """Tek bir sorguyu süre, satır ve boyut sınırıyla çalıştırır. Her hata QueryError olur."""
     deadline = time.monotonic() + timeout_s
+    rows, size = [], 0
     # SQLite bu fonksiyonu her 1000 adımda çağırır. True dönerse sorgu durur.
     conn.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
     try:
         cursor = conn.execute(sql)
         if cursor.description is None:
             raise QueryError("SQL bir sonuç döndürmüyor. Tek bir SELECT yazılmalı.")
-        rows = cursor.fetchmany(max_rows + 1)  # bir fazlası, sonucun kesilip kesilmediğini gösterir
+        for row in cursor:  # satırlar tek tek okunur, böylece dev bir sonuç belleği doldurmadan durur
+            size += sum(len(str(value)) for value in row)
+            if size > LIMITS.result_chars:
+                raise QueryError("Sonuç çok büyük. Daha az satır ya da sütun seç.")
+            rows.append(list(row))
+            if len(rows) > max_rows:  # bir fazlası, sonucun kesildiğini gösterir
+                break
     except (sqlite3.Error, sqlite3.Warning, ValueError) as error:
         if time.monotonic() > deadline:
             raise QueryError(f"Sorgu süre sınırını ({timeout_s:g} saniye) aştı.") from None
@@ -109,4 +118,4 @@ def execute(conn: sqlite3.Connection, sql: str, *,
     finally:
         conn.set_progress_handler(None, 0)
     columns = [item[0] for item in cursor.description]
-    return QueryResult(columns, [list(row) for row in rows[:max_rows]], len(rows) > max_rows)
+    return QueryResult(columns, rows[:max_rows], len(rows) > max_rows)

@@ -25,7 +25,8 @@ MIXED_REQUEST = "Mesajınızdaki diğer soruyu tek başına sorarsanız cevaplay
 # Kaynağı her zaman belli olan sayılar: çeyrekler, dönemlerin ilk ve son günleri, UTC+3.
 FIXED_NUMBERS = "1 2 3 4 28 29 30 31"
 
-_EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)*")
+# Bir kelime ve varsa ardından gelen `@alan.adı`. `@` zorunlu olsaydı uzun bir metin her harfinden yeniden taranırdı.
+_WORD_OR_EMAIL = re.compile(r"[\w.+'-]+(@[\w-]+(?:\.[\w-]+)*)?")
 _LINK = re.compile(r"https?://|www\.", re.IGNORECASE)
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 SLOT = re.compile(r"\{([^{}]*)\}")  # cevap şablonundaki `{sutun}` yer tutucusu
@@ -33,7 +34,8 @@ SLOT = re.compile(r"\{([^{}]*)\}")  # cevap şablonundaki `{sutun}` yer tutucusu
 PLACEHOLDER = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|:\w+""")
 _LITERAL = re.compile(r"'(?:[^']|'')*'")
 _VALUE_LIST = re.compile(r"\bIN\s*\(\s*:deger\d+(?:\s*,\s*:deger\d+)*\s*\)", re.IGNORECASE)
-_REDEFINED_VIEW = re.compile(r"\bv_\w+\s*(?:\([^()]*\))?\s*\bAS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(", re.IGNORECASE)
+# `\s*+` geri dönmez. `\s*` olsaydı uzun bir boşluk her noktasından yeniden taranırdı.
+_REDEFINED_VIEW = re.compile(r"\bv_\w+\s*+(?:\([^()]*\))?\s*\bAS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(", re.IGNORECASE)
 
 
 class InputError(Exception):
@@ -65,7 +67,9 @@ def clean_question(text) -> str:
 
 def mask_emails(value):
     """Metindeki e-posta adreslerini gizler. Metin olmayan değer aynen döner."""
-    return _EMAIL.sub("[gizli e-posta]", value) if isinstance(value, str) else value
+    if not isinstance(value, str):
+        return value
+    return _WORD_OR_EMAIL.sub(lambda m: "[gizli e-posta]" if m[1] else m[0], value)
 
 
 # --- SQL kontrolü ---
@@ -111,6 +115,7 @@ def _compile_error(sql: str) -> str | None:
         return sqlite3.SQLITE_DENY
 
     with closing(sqlite3.connect(":memory:")) as conn:
+        conn.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)  # database.open_readonly ile aynı
         for view, columns in VIEW_COLUMNS.items():
             conn.execute(f"CREATE TABLE {view} ({', '.join(columns)})")
         conn.set_authorizer(authorize)
@@ -143,7 +148,7 @@ def check_text(text: str, sources: str, max_chars: int, slots: Collection[str] =
     `slots`, kodun gerçek değerle dolduracağı yer tutucuların adlarıdır, yalnızca cevap şablonunda verilir.
     Kullanıcı bu adları görmez, bu yüzden içlerindeki sayılara bakılmaz. Diğer süslü parantezler olduğu gibi görünür.
     """
-    if len(text) > max_chars or _LINK.search(text) or _EMAIL.search(text):
+    if len(text) > max_chars or _LINK.search(text) or mask_emails(text) != text:
         return False
     known = set().union(*_numbers(sources), *_numbers(re.sub(r"[.,]", " ", sources)))
     shown = SLOT.sub(lambda match: " " if match[1] in slots else match[0], text)

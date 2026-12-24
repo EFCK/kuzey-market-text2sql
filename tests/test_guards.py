@@ -1,3 +1,4 @@
+import time
 from datetime import date
 
 import pytest
@@ -19,6 +20,7 @@ TODAY = date(2026, 12, 24)
     "SELECT * FROM v_orders WHERE order_id = ?", "SELECT printf('%d', 1) FROM v_orders", "SELECT sql FROM sqlite_master",
     "SELECT o.* FROM v_orders o, 'customers'", 'SELECT "emial_domain", x."yok" FROM v_customers x',
     "SELECT [it's], ':deger1' FROM v_orders", "SELECT `status` FROM v_orders",
+    'SELECT SUM("line_revenu") AS ciro FROM v_order_items', 'SELECT COUNT(*) FROM v_orders WHERE status <> "cancelled"',
     "EXPLAIN SELECT * FROM v_orders", "PRAGMA table_info(v_orders)", "", "merhaba",
 ])
 def test_bad_sql_returns_message(sql):
@@ -30,6 +32,7 @@ def test_bad_sql_returns_message(sql):
     "SELECT * FROM v_returns WHERE reason in ( :deger1, :deger2 ) AND reason <> '-- :x /*'",
     "WITH orders AS (SELECT * FROM v_orders) SELECT order_month, count(*) AS \"Mart'ta\" FROM orders GROUP BY 1;",
     "SELECT rank() OVER (ORDER BY list_price DESC), date(:bugun, '-1 month') FROM V_PRODUCTS",
+    'SELECT SUM("line_revenue") AS "ciro" FROM v_order_items ORDER BY "ciro"',
 ])
 def test_good_sql_passes(sql):
     assert check_sql(sql, {"deger1", "deger2"}) is None
@@ -99,6 +102,24 @@ def test_text_sources_with_empty_database(make_catalog):
 def test_mask_emails():
     assert mask_emails("Ali (ali.veli+x@site.com.tr) aradı") == "Ali ([gizli e-posta]) aradı"
     assert [mask_emails(v) for v in ("gmail.com", 5, None)] == ["gmail.com", 5, None]
+
+
+@pytest.mark.parametrize("text,masked", [
+    ("a@b.com'c@d.com", "##"), ("a@b+c@d.com", "##"), ("a@b.com'a yaz.", "#'a yaz."), ("a@b@c", "#@c"),
+    ("a@ b", "a@ b"), ("@b.com", "@b.com"), ("çağrı@ş.com,x@y", "#,#"),
+])
+def test_adjacent_emails_are_all_masked(text, masked):
+    assert mask_emails(text) == masked.replace("#", "[gizli e-posta]")
+
+
+@pytest.mark.parametrize("run", [
+    lambda: mask_emails("a" * 100_000), lambda: mask_emails("a@b+" * 25_000),
+    lambda: check_sql("SELECT 1 FROM v_orders" + " " * 100_000, set()),
+])
+def test_long_text_is_checked_quickly(run):
+    started = time.monotonic()
+    run()
+    assert time.monotonic() - started < 1
 
 
 def test_printable_removes_terminal_codes():

@@ -8,6 +8,7 @@ class Limits:
     question_chars: int = 1000      # sorunun en fazla uzunluğu
     timeout_s: float = 5.0          # bir sorgunun en fazla süresi
     max_rows: int = 1000            # bir sorgudan alınan en fazla satır
+    result_chars: int = 10_000_000  # bir sonucun toplam uzunluğu, yaklaşık 10 MB
     sqlite_length: int = 1_000_000  # SQLite'ın üretebileceği en uzun metin (bayt)
     fixes: int = 2                  # bir ajanın SQL düzeltme hakkı
     checker_retries: int = 1        # kontrolcünün geri gönderme hakkı
