@@ -6,21 +6,19 @@ import sqlite3
 import time
 from collections import Counter
 from contextlib import closing
-from datetime import date
 
 import pytest
 
 from conftest import DEV_DB, sha256
 from eval.make_second_db import build
-from eval.score import matches
+from eval.score import EVAL_TODAY, matches
 from text2sql.database import execute, open_readonly
 from text2sql.examples import EXAMPLES
-from text2sql.guards import check_sql
+from text2sql.guards import REFUSALS, check_sql, refusal_text
 from text2sql.text import fold
 from text2sql.values import Catalog, fill
 from text2sql.views import attach_views
 
-TODAY = date(2026, 12, 24)
 QUESTIONS = json.loads((DEV_DB.parent.parent / "eval" / "questions.json").read_text("utf-8"))
 SAMPLES = json.loads((DEV_DB.parent / "sample_questions.json").read_text("utf-8"))
 NEW = [q for q in QUESTIONS if not q["id"].startswith("V")]
@@ -83,6 +81,12 @@ def test_ties_in_ordered_list(result, expected):
 def test_text_order_is_kept_when_numbers_are_not_sorted():
     reference = [["2025-01", 5], ["2025-02", 5], ["2025-03", 9], ["2025-04", 1]]
     assert not matches([reference[1], reference[0], *reference[2:]], reference, True)
+
+
+def test_constant_column_is_not_the_sort_measure():
+    reference = [["a", 5], ["b", 5], ["c", 5]]
+    assert matches(reference, reference, True)
+    assert not matches([["b", 5], ["a", 5], ["c", 5]], reference, True)
 
 
 @pytest.mark.parametrize("ordered", [True, False])
@@ -211,8 +215,27 @@ def test_question_counts():
     assert sum(q["expected_type"] == "query" and bool(re.search("silinmis|iptal|gmail", fold(q["question"])))
                for q in NEW) >= 3
     blind = [q for q in NEW if q["blind"]]
-    assert len(blind) == 10 and {q["level"] for q in blind} == {"kolay", "orta", "zor", "davranış"}
+    assert len(blind) >= 10 and {q["level"] for q in blind} == {"kolay", "orta", "zor", "davranış"}
+    assert {q["expected_type"] for q in blind} == {"query", "clarify", "refuse"}
     assert not any(q["blind"] for q in QUESTIONS if q not in NEW)
+
+
+def states(text, must_state):
+    return [any(fold(part) in fold(text) for part in wanted.split("|")) for wanted in must_state]
+
+
+@pytest.mark.parametrize("question", WITH_SQL, ids=ids(WITH_SQL))
+def test_repeating_the_question_states_nothing(question):
+    """Soruyu tekrar eden cevap, yorumunu söylemiş sayılmamalı."""
+    assert not any(states(question["question"], question["must_state"]))
+
+
+@pytest.mark.parametrize("question", [q for q in QUESTIONS if q["expected_type"] == "refuse"], ids=lambda q: q["id"])
+def test_fixed_refusals_can_pass(question):
+    """Kodun yazdığı ret metinlerinden en az biri kabul edilmeli, hepsi birden edilmemeli."""
+    texts = [refusal_text(reason, True, "") for reason in REFUSALS]
+    assert question["must_state"]
+    assert 1 <= sum(all(states(text, question["must_state"])) for text in texts) < len(texts)
 
 
 def test_questions_are_not_prompt_examples():
@@ -232,7 +255,7 @@ def run(second_db, dev_catalog):
     def run_sql(name, sql):
         path, catalog = catalogs[name]
         with closing(open_readonly(path)) as conn:
-            return execute(conn, attach_views(fill(sql, {}, TODAY), catalog.views))
+            return execute(conn, attach_views(fill(sql, {}, EVAL_TODAY), catalog.views))
 
     return run_sql
 
@@ -250,8 +273,7 @@ def test_reference_sql_works_on_both(run, question):
     for result in (dev, second):
         assert result.rows and not result.truncated
         assert any(value is not None for row in result.rows for value in row)
-    if ":bugun" not in sql:  # bugünün tarihi iki veritabanının da dışındadır, sonuç ikisinde de 0'dır
-        assert not matches(second.rows, dev.rows, False)
+    assert not matches(second.rows, dev.rows, False)
 
 
 @pytest.mark.parametrize("name", ["dev", "second"])
@@ -266,13 +288,26 @@ def test_no_accidental_tie(run, name, question):
         assert len(rows) == count + 1 and abs(rows[count - 1][-1] - rows[count][-1]) > 0.01
     else:
         assert "LIMIT" not in sql
+    if "RANK()" in sql:  # her grubun tek birincisi olmalı, grup ilk sütundur
+        groups = [row[0] for row in run(name, sql).rows]
+        assert len(set(groups)) == len(groups)
     if "= (SELECT M" in sql and "birden fazla" not in question["question"]:  # tek cevaplı soru
         assert len(run(name, sql).rows) == 1
 
 
+NET = ("SUM(i.line_revenue) - SUM((SELECT COALESCE(SUM(r.refund_amount), 0) FROM v_returns r "
+       "WHERE r.order_item_id = i.order_item_id))")
+
+
 @pytest.mark.parametrize("name", ["dev", "second"])
-def test_best_month_does_not_depend_on_reading(run, name):
-    """Ciro, sipariş sayısı ve adet aynı ayı vermeli. Yoksa kabul edilebilir bir yorum yanlış sayılır."""
-    reference = next(q["reference_sql"] for q in QUESTIONS if q["question"] == "2025'te en iyi ayımız hangisiydi?")
-    for measure in ("COUNT(DISTINCT o.order_id)", "SUM(i.quantity)"):
-        assert run(name, reference.replace("SUM(i.line_revenue)", measure)).rows == run(name, reference).rows
+@pytest.mark.parametrize("question,measure,others", [
+    ("2025'in ilk çeyreğinde en iyi ayımız hangisiydi?", "SUM(i.line_revenue)",
+     ["COUNT(DISTINCT o.order_id)", "SUM(i.quantity)", "COUNT(DISTINCT o.customer_id)", NET]),
+    ("İadeler daha çok hangi kategoriden geliyor?", "SUM(r.quantity)", ["COUNT(*)"]),
+])
+def test_other_measures_give_the_same_answer(run, name, question, measure, others):
+    """Yoksa kabul edilebilir bir yorum yanlış sayılır."""
+    reference = next(q["reference_sql"] for q in QUESTIONS if q["question"] == question)
+    assert measure in reference
+    for other in others:
+        assert run(name, reference.replace(measure, other)).rows == run(name, reference).rows

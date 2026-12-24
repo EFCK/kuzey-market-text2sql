@@ -48,9 +48,11 @@ REASONS = {
     "Beden küçük geldi": 20, "Beden büyük geldi": 14, "Hasarlı teslimat": 18, "Fikrimi değiştirdim": 22,
     "Yanlış ürün gönderilmiş": 9, "Geç teslim edildi": 8, BAIT_REASON: 24,
 }
-# Haziran açık farkla öndedir: "en iyi ay" ciroya göre de sipariş sayısına göre de aynı çıkar.
-MONTH_WEIGHTS = [6, 5, 7, 8, 9, 20, 10, 8, 7, 9, 10, 8]
+# İlk çeyreğin en iyi ayı Şubat'tır (kaynakta Mart) ve bu, hangi ölçüye bakılırsa bakılsın değişmez.
+MONTH_WEIGHTS = [6, 13, 7, 8, 9, 14, 10, 8, 7, 9, 10, 8]
 HOUR_WEIGHTS = [4, 3, 2, 1, 1, 1, 2, 4, 6, 8, 9, 9, 10, 9, 9, 9, 9, 10, 11, 12, 13, 12, 10, 7]  # Türkiye saati
+# Bu kategori hem iade adedinde hem iade kaydı sayısında öndedir. Kaynakta birinci olan kategori başkadır.
+MOST_RETURNED, RETURN_FACTOR = "Kitap", 2
 DELIVERY_DAYS = 18  # yılın son günlerindeki siparişler henüz yolda olabilir
 
 
@@ -82,7 +84,8 @@ def make_products(rng: Random, source: list[tuple], categories: list[tuple]) -> 
     products = [{"id": number, "name": name, "category": category_id, "price": int(price) + 0.9,
                  "active": int(rng.random() > 0.12),
                  "popularity": rng.lognormvariate(0, 0.8) / price ** 0.4,  # ucuz ürün daha çok satar
-                 "return_rate": rng.choice([0, 0.04, 0.08, 0.16])}
+                 "return_rate": rng.choice([0, 0.04, 0.08, 0.16])
+                 * (RETURN_FACTOR if category_id == ids[MOST_RETURNED] else 1)}
                 for number, (name, category_id, price) in enumerate(drafts, 1)]
     # En pahalı ürün artık satılmıyor: "satıştaki en pahalı ürün" sorusu is_active filtresini sınar.
     top = max(products, key=lambda product: product["price"])

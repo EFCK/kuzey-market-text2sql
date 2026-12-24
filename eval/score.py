@@ -1,7 +1,10 @@
 """Sonuçların referansla karşılaştırılması."""
 
+from datetime import date
 from itertools import pairwise
 
+# Ölçümde "bugün" sabittir: "geçen ay" Aralık 2025 olur ve verinin tamamı geçmişte kalır.
+EVAL_TODAY = date(2026, 1, 15)
 TOLERANCE = 0.01 + 1e-9  # küçük pay, 0,31 - 0,30 farkının ikilik sayıda 0,01'i aşmasını karşılar
 
 
@@ -44,9 +47,11 @@ def _tied_groups(rows: list) -> list[slice]:
     """Sıralı listeyi, sıralama ölçüsü eşit olan ardışık satır gruplarına böler.
 
     Ölçünün hangi sütun olduğu yazılı değildir. Baştan sona artan ya da azalan sayı sütunları ölçü sayılır.
-    Böyle bir sütun yoksa (örneğin aylara göre liste) her satır kendi yerinde olmalıdır.
+    Tek değerli sütun ölçü sayılmaz, yoksa sıraya hiç bakılmazdı.
+    Ölçü bulunmazsa (örneğin aylara göre liste) her satır kendi yerinde olmalıdır.
     """
-    keys = [column for column in zip(*rows) if all(map(_is_number, column)) and _is_sorted(column)]
+    keys = [column for column in zip(*rows)
+            if all(map(_is_number, column)) and len(set(column)) > 1 and _is_sorted(column)]
     starts = [i for i in range(len(rows)) if i == 0 or not keys or any(key[i] != key[i - 1] for key in keys)]
     return [slice(start, end) for start, end in pairwise([*starts, len(rows)])]
 
