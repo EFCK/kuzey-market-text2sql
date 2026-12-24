@@ -1,170 +1,154 @@
 """Bir sorunun baştan sona akışı.
 
-Soru temizlenir, ajan SQL yazar, kod SQL'i denetler, gerçek değerleri yerleştirir, çalıştırır ve cevabı kurar.
-Sorgu sonucu ve eşleşen değerler hiçbir model çağrısına girmez.
+Soru temizlenir, ajanlar aynı anda çalışır, kod sonuçları oylar. Gerekirse kontrolcü seçer, geri gönderir, reddeder
+ya da kullanıcıya sorulmasını ister. Sorgu sonucu, eşleşen değerler ve oy sayıları hiçbir model çağrısına girmez.
 """
 
-import re
 from collections.abc import Callable
-from contextlib import closing
-from dataclasses import dataclass, field
-from datetime import date
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
 
-from text2sql.answer import format_value, render
-from text2sql.config import AGENTS, LIMITS, SINGLE_AGENT, AgentSpec
-from text2sql.context import agent_prompt, data_field, question_message
-from text2sql.database import QueryError, QueryResult, execute, open_readonly
-from text2sql.guards import (PLACEHOLDER, InputError, check_sql, check_text, clean_question, mask_emails, one_line,
-                             refusal_text, text_sources)
-from text2sql.llm import AgentAnswer, Model, ModelError, OutputError, Usage
+from text2sql.agent import Candidate, Deps, execute_answer, run_agent
+from text2sql.answer import UNKNOWN_ASSUMPTION
+from text2sql.config import AGENTS, LIMITS, SINGLE_AGENT, VOTE_AGENTS, AgentSpec
+from text2sql.context import checker_prompt, data_field, question_message
+from text2sql.database import QueryError
+from text2sql.guards import InputError, clean_question, mask_emails, one_line, refusal_text, text_sources
+from text2sql.llm import CheckerDecision, ModelError, Usage
+from text2sql.reply import FAILED, Reply, clarification, clarification_text, make_reply, not_found
 from text2sql.text import fold
-from text2sql.values import COLUMN_LABELS, Catalog, ValueFilter, fill, resolve
-from text2sql.views import attach_views
-
-FAILED = ("Bu soruyu cevaplayamadım. Biraz sonra yeniden deneyebilir ya da "
-          "soruyu başka sözcüklerle yazabilirsiniz.")
-# Modelin metni kontrolden geçmezse yerine yazılan cümleler.
-GENERAL_QUESTION = "Sorunuz birden fazla şekilde anlaşılabilir. Ne öğrenmek istediğinizi daha açık yazar mısınız?"
-OTHER_QUESTIONS = "Satış, sipariş, ürün, müşteri ve iade verileri hakkında başka bir soru sorabilirsiniz."
+from text2sql.voting import Vote, vote
 
 AskUser = Callable[[str, list[str]], str]
 
 
-@dataclass(frozen=True)
-class Deps:
-    db_path: Path
-    catalog: Catalog
-    model: Model
-    today: date
-    mode: str
+# --- Ajanlar ---
+
+def _run_together(run: Callable[..., Candidate], items: list) -> list[Candidate]:
+    """Adaylar, hangisi önce biterse bitsin `items` sırasıyla döner."""
+    if len(items) < 2:  # tek ajan için iş parçacığı açılmaz, böylece Ctrl-C onu hemen durdurur
+        return [run(item) for item in items]
+    with ThreadPoolExecutor(len(items)) as pool:
+        return list(pool.map(run, items))
 
 
-@dataclass
-class Candidate:
-    """Bir ajanın cevabı ve kodun ondan ürettikleri."""
-    agent_id: str
-    answer: AgentAnswer | None = None   # son çağrıdan okunabilir bir cevap gelmediyse None
-    sql: str | None = None              # çalışan SQL, view'lar ve gerçek değerlerle
-    result: QueryResult | None = None
-    error: str | None = None            # teknik metin, kullanıcıya gösterilmez
-    matches: dict[str, list[str]] = field(default_factory=dict)
-    missing: ValueFilter | None = None  # değeri bulunamayan filtre, hata sayılmaz
-    usages: list[Usage] = field(default_factory=list)
-    fixes_used: int = 0
+def run_agents(specs: list[AgentSpec], question: str, deps: Deps, user_present: bool) -> list[Candidate]:
+    return _run_together(lambda spec: run_agent(spec, question, deps, user_present), specs)
 
 
-@dataclass(frozen=True)
-class Reply:
-    sql: str | None
-    rows: list | None
-    text: str
-    usages: list[Usage]
-    error: str | None = None  # teknik neden, yalnızca günlük için. Soru cevaplandıysa None
+def needs_more_agents(candidates: list[Candidate], panel_size: int) -> bool:
+    """Çoğunluk kesin değilse True. Ajanların yarısından fazlası aynı oyu verdiyse kalanlar sonucu değiştiremez."""
+    largest = max(map(len, vote(candidates).groups), default=0)
+    return len(candidates) < panel_size and largest <= panel_size // 2
 
 
-# --- Ajan ---
-
-def _used_placeholders(sql: str) -> set[str]:
-    return {part[1:] for part in PLACEHOLDER.findall(sql) if part.startswith(":")}
-
-
-def _find_problem(answer: AgentAnswer) -> str | None:
-    """Cevap kullanılabilir mi? Değilse modele gidecek düzeltme metnini döndürür. SQL burada çalışmaz."""
-    if answer.type == "refuse":
-        return None if answer.refusal_reason else "refuse cevabında refusal_reason boş olamaz."
-    if answer.mixed_request:
-        return "mixed_request yalnızca refuse cevabında true olabilir. Mesajda yasak bir istek varsa tamamını reddet."
-    if answer.type == "clarify":
-        return None if one_line(answer.message or "") else "clarify cevabında message boş olamaz."
-    if not (answer.sql or "").strip():
-        return "query cevabında sql boş olamaz."
-    names = [value_filter.name for value_filter in answer.value_filters]
-    for name in names:
-        if not re.fullmatch(r"deger\d+", name):
-            return f"value_filters içindeki {name} adı geçersiz. Adlar deger1, deger2 biçiminde olmalı."
-        if names.count(name) > 1:
-            return f"value_filters içinde {name} birden çok kez var. Her adın tek kaydı olmalı."
-    if any(len(value_filter.roots) > LIMITS.search_roots for value_filter in answer.value_filters):
-        return f"Bir filtrenin roots listesinde en fazla {LIMITS.search_roots} kök olabilir."
-    problem = check_sql(answer.sql, set(names))
-    unused = set(names) - _used_placeholders(answer.sql)
-    if not problem and unused:
-        return f"value_filters içindeki {', '.join(sorted(unused))} SQL'de kullanılmıyor."
-    return problem
+def run_panel(specs: list[AgentSpec], question: str, deps: Deps, user_present: bool) -> list[Candidate]:
+    """Önce çoğunluğa yetecek kadar ajan çalışır: 3 ajanda 2, 5 ajanda 3. Anlaşamazlarsa kalanlar da çalışır."""
+    first = len(specs) // 2 + 1
+    candidates = run_agents(specs[:first], question, deps, user_present)
+    if needs_more_agents(candidates, len(specs)):
+        candidates += run_agents(specs[first:], question, deps, user_present)
+    return candidates
 
 
-def _check_and_run(candidate: Candidate, deps: Deps) -> str | None:
-    """Ajanın cevabını denetler, sorguysa çalıştırır. Sorun varsa hata metnini döndürür."""
-    candidate.matches = {}
-    problem = _find_problem(candidate.answer)
-    if problem or candidate.answer.type != "query":
-        return problem
-    try:
-        _execute_answer(candidate, deps)
-    except QueryError as error:
-        return str(error)
-    return None
+def _can_fix(candidate: Candidate) -> bool:
+    return candidate.fixes_used < LIMITS.fixes
 
 
-def _execute_answer(candidate: Candidate, deps: Deps) -> None:
-    """Değerleri eşleştirir ve SQL'i çalıştırır. Bulunamayan değer varsa `missing` alanına yazıp durur.
+def _run_again(candidates: list[Candidate], question: str, deps: Deps, user_present: bool,
+               note: str) -> list[Candidate]:
+    """Kontrolcünün gerekçesini çalışmış ajanlara geri gönderir.
 
-    Kullanıcı o değeri seçince yeniden çağrılır ve kaldığı yerden devam eder.
+    Düzeltme hakkı kalmayan ajan için `run_agent` modeli çağırmaz ve hatalı aday döndürür. O aday oy vermez.
     """
+    def run(candidate: Candidate) -> Candidate:
+        return run_agent(AGENTS[candidate.agent_id], question, deps, user_present, note,
+                         candidate.last_sql, candidate.fixes_used + 1)
+
+    return _run_together(run, candidates)
+
+
+# --- Kontrolcü ---
+
+def _has_mixed_request(voted: Vote) -> bool:
+    return any(candidate.answer.mixed_request for candidate in voted.shown)
+
+
+def needs_checker(mode: str, voted: Vote) -> bool:
+    if not voted.groups:
+        return False  # gösterilecek aday yok
+    if mode == "review" or voted.kind == "clarify":
+        return True
+    return mode == "vote" and (voted.kind == "none" or _has_mixed_request(voted))
+
+
+def _candidate_lines(number: int, candidate: Candidate) -> list[str]:
     answer = candidate.answer
-    candidate.missing = None
-    for value_filter in answer.value_filters:
-        if value_filter.name in candidate.matches:
-            continue
-        found = resolve(value_filter, deps.catalog)
-        if not found:
-            candidate.missing = value_filter
-            return
-        candidate.matches[value_filter.name] = found
-    sql = attach_views(fill(answer.sql, candidate.matches, deps.today), deps.catalog.views)
-    with closing(open_readonly(deps.db_path)) as conn:
-        candidate.result = execute(conn, sql)
-    candidate.sql = sql
+    if answer.type == "clarify":
+        return [f"ADAY {number} (netleştirme isteği, seçilemez)", data_field("NETLESTIRME", answer.message),
+                data_field("SECENEKLER", answer.options)]
+    if answer.type == "refuse":
+        return [f"ADAY {number} (ret)", data_field("RET_NEDENI", answer.refusal_reason),
+                data_field("KARISIK_ISTEK", answer.mixed_request), data_field("ONERI", answer.message)]
+    return [f"ADAY {number} (sorgu)", data_field("SQL", answer.sql),
+            data_field("DEGERLER", [asdict(value_filter) for value_filter in answer.value_filters]),
+            data_field("SABLON", answer.answer_template),
+            data_field("SUTUNLAR", [asdict(column) for column in answer.columns]),
+            data_field("VARSAYIMLAR", answer.assumptions)]
 
 
-def _with_sql(message: str, sql: str | None) -> str:
-    """Önceki SQL'i mesaja ekler. SQL'de gerçek değerler değil, `:deger1` ve `:bugun` bulunur."""
-    return f"{message}\n{data_field('ONCEKI_SQL', sql)}" if sql else message
+def checker_message(question: str, shown: list[Candidate], user_present: bool) -> str:
+    """Kontrolcünün göreceği her şey. Sonuç, eşleşen ya da bulunamayan değer, oy sayısı, ajan ve model adı yazılmaz."""
+    lines = [question_message(question, user_present)]
+    for number, candidate in enumerate(shown, 1):
+        lines += _candidate_lines(number, candidate)
+    return "\n".join(lines)
 
 
-def _correction(message: str, answer: AgentAnswer | None, error: str) -> str:
-    request = "Önceki cevabın kullanılamadı. HATA alanındaki sorunu düzelt ve cevabın tamamını yeniden yaz."
-    message = _with_sql(f"{message}\n{request}", answer.sql if answer else None)
-    return f"{message}\n{data_field('HATA', error)}"
+def run_checker(question: str, voted: Vote, deps: Deps, user_present: bool,
+                can_retry: bool = True) -> tuple[CheckerDecision, Usage]:
+    return deps.model.review(checker_prompt(deps.catalog, deps.today),
+                             checker_message(question, voted.shown, user_present), can_retry)
 
 
-def run_agent(spec: AgentSpec, question: str, deps: Deps, user_present: bool, note: str | None = None,
-              previous_sql: str | None = None, fixes_used: int = 0) -> Candidate:
-    """Ajanı çalıştırır. Kullanılamayan cevap, hata metniyle geri gönderilir.
+def _candidate_at(shown: list[Candidate], number: int | None) -> Candidate | None:
+    """Modelin yazdığı aday numarası. Böyle bir aday yoksa None."""
+    return shown[number - 1] if number and 1 <= number <= len(shown) else None
 
-    `note`, kontrolcünün gerekçesidir ve `previous_sql` için yazılmıştır. Geri gönderme de bir düzeltme sayılır:
-    `fixes_used`, bu çalıştırmaya kadar harcanan haktır. Toplam `LIMITS.fixes` sayısını geçemez.
+
+def is_usable(decision: CheckerDecision, voted: Vote, can_retry: bool) -> bool:
+    """Karar uygulanabilir mi? Şema alanların türünü sağlar, birbirine uymasını sağlamaz."""
+    if decision.decision == "pick":
+        picked = _candidate_at(voted.shown, decision.pick)
+        return picked is not None and picked.answer.type != "clarify"
+    if decision.decision == "retry":
+        return can_retry and bool(one_line(decision.reason or ""))
+    if decision.decision == "ask":
+        return bool(one_line(decision.question or ""))
+    return decision.refusal_reason is not None
+
+
+def fallback_decision(voted: Vote) -> CheckerDecision:
+    """Kontrolcüden karar gelmezse: en kalabalık sorgu grubu, eşitlikte ilk ajanınki. Belirsizlik cevapta yazılır.
+
+    Ret çoğunluğu varsa ya da hiç sorgu yoksa ajanların ret ya da netleştirme cevabı kullanılır.
     """
-    system = agent_prompt(deps.catalog, spec.method, deps.today)
-    first_message = question_message(question, user_present, note)
-    message = _with_sql(first_message, previous_sql)
-    candidate = Candidate(spec.id, error="Düzeltme hakkı kalmadı.", fixes_used=fixes_used)
-    for used in range(fixes_used, LIMITS.fixes + 1):
-        candidate.fixes_used = used
-        can_fix = True
-        try:
-            candidate.answer, usage = deps.model.write_sql(spec, system, [{"role": "user", "content": message}])
-            candidate.error = _check_and_run(candidate, deps)
-        except ModelError as error:
-            candidate.answer, usage, candidate.error = None, error.usage, str(error)
-            can_fix = isinstance(error, OutputError)
-        if usage:
-            candidate.usages.append(usage)
-        if not candidate.error or not can_fix:
-            return candidate
-        message = _correction(first_message, candidate.answer, candidate.error)
-    return candidate
+    wanted = "refuse" if voted.kind == "refuse" else "query"
+    groups = [group for group in voted.groups if group[0].answer.type == wanted] or voted.groups
+    number = voted.groups.index(max(groups, key=len)) + 1
+    return CheckerDecision("pick", pick=number, reason=None, question=None, options=[],
+                           assumption=UNKNOWN_ASSUMPTION, refusal_reason=None)
+
+
+def _decide(question: str, voted: Vote, deps: Deps, user_present: bool, can_retry: bool,
+            usages: list[Usage]) -> CheckerDecision:
+    try:
+        decision, usage = run_checker(question, voted, deps, user_present, can_retry)
+    except ModelError as error:
+        decision, usage = None, error.usage
+    if usage:
+        usages.append(usage)
+    return decision if decision and is_usable(decision, voted, can_retry) else fallback_decision(voted)
 
 
 # --- Kullanıcıya soru ---
@@ -175,6 +159,7 @@ class _User:
     def __init__(self, ask_user: AskUser | None):
         self._ask_user = ask_user
         self._left = LIMITS.max_user_questions if ask_user else 0
+        self.present = ask_user is not None
 
     def can_be_asked(self) -> bool:
         return self._left > 0
@@ -202,7 +187,7 @@ def _choose_missing_values(candidate: Candidate, question: str, deps: Deps, user
         if not values:
             return
         options = [one_line(mask_emails(value)) for value in values]
-        reply = user.ask(f"{_not_found(candidate, question, deps)} Hangisini kullanayım?", options)
+        reply = user.ask(f"{not_found(candidate, question, deps)} Hangisini kullanayım?", options)
         if not reply:
             return
         choice = _chosen(reply, options)
@@ -210,104 +195,78 @@ def _choose_missing_values(candidate: Candidate, question: str, deps: Deps, user
             continue
         candidate.matches[name] = [values[choice]]
         try:
-            _execute_answer(candidate, deps)
+            execute_answer(candidate, deps)
         except QueryError as error:
             candidate.error = str(error)
 
 
-# --- Cevap metni ---
-
-def _sources(question: str, answer: AgentAnswer, deps: Deps) -> str:
-    """Model metnindeki sayıların kaynağı. Ret ve netleştirme cevabındaki SQL çalışmaz, bu yüzden kaynak sayılmaz."""
-    sql = answer.sql if answer.type == "query" else ""
-    return text_sources(question, sql, deps.today, deps.catalog)
-
-
-def _clarification(question: str, answer: AgentAnswer, deps: Deps) -> tuple[str, list[str]]:
-    """Ajanın netleştirme sorusu ve seçenekleri. Biri bile kontrolden geçmezse genel soru sorulur."""
-    sources = _sources(question, answer, deps)
-    asked, *options = [one_line(text) for text in [answer.message, *answer.options]]
-    if all(check_text(text, sources, LIMITS.template_chars) for text in [asked, *options]):
-        return asked, [option for option in options if option]
-    return GENERAL_QUESTION, []
+@dataclass(frozen=True)
+class _Step:
+    """Kontrolcünün sorusundan sonra ne yapılacağı. Yalnızca bir yol doludur."""
+    candidate: Candidate | None = None  # bu adayın sonucu gösterilir
+    assumption: str | None = None       # adayla birlikte yazılır
+    question: str | None = None         # ajanlar bu soruyla yeniden çalışır
+    text: str | None = None             # program bu metinle biter
 
 
-def _refusal(question: str, answer: AgentAnswer, deps: Deps) -> str:
-    """Ret metnini kod yazar. Model yalnızca bu üç nedende ve karışık olmayan istekte bir cümle ekleyebilir."""
-    extra = ""
-    if answer.refusal_reason in ("write", "personal_data", "no_data") and not answer.mixed_request:
-        extra = one_line(answer.message or "")
-        if not check_text(extra, _sources(question, answer, deps), LIMITS.template_chars):
-            extra = OTHER_QUESTIONS
-    return refusal_text(answer.refusal_reason, answer.mixed_request, extra)
+def _ask(question: str, decision: CheckerDecision, shown: list[Candidate], deps: Deps, user: _User) -> _Step:
+    """Kontrolcünün sorusunu sorar. Kullanıcı yoksa beklemez, netleştirme sorusuyla biter."""
+    def query_of(option) -> Candidate | None:
+        candidate = _candidate_at(shown, option.pick)
+        return candidate if candidate and candidate.answer.type == "query" else None
 
-
-def _searched(value_filter: ValueFilter, sources: str) -> str:
-    """Aranan kökler, tırnak içinde. Kökleri model yazar, bu yüzden onlar da kontrolden geçer."""
-    text = ", ".join(f'"{root}"' for root in map(one_line, value_filter.roots) if root)
-    return text if text and check_text(text, sources, LIMITS.template_chars) else "Aranan değer"
-
-
-def _not_found(candidate: Candidate, question: str, deps: Deps) -> str:
-    searched = _searched(candidate.missing, _sources(question, candidate.answer, deps))
-    return f"{searched} için kayıtlı bir {COLUMN_LABELS[candidate.missing.column]} bulunamadı."
-
-
-def _stored_values(value_filter: ValueFilter, deps: Deps) -> str:
-    values = [one_line(value) for value in deps.catalog.values[value_filter.column]]
-    if not values:
-        return "Kayıtlı değer yok."
-    shown = ", ".join(values[:LIMITS.shown_rows])
-    if len(values) > LIMITS.shown_rows:
-        return f"Kayıtlı {len(values)} değerden ilk {LIMITS.shown_rows} tanesi: {shown}."
-    return f"Kayıtlı değerler: {shown}."
-
-
-def _notes(candidate: Candidate, sources: str, deps: Deps) -> list[str]:
-    """Kodun yazdığı varsayımlar: birden çok eşleşen değer ve bugünün tarihi."""
-    notes = []
-    for value_filter in candidate.answer.value_filters:
-        found = candidate.matches[value_filter.name]
-        if len(found) > 1:
-            notes.append(f"{_searched(value_filter, sources)} araması birden çok {COLUMN_LABELS[value_filter.column]} "
-                         f"buldu, hepsi kullanıldı: {', '.join(found)}.")
-    if "bugun" in _used_placeholders(candidate.answer.sql):
-        catalog = deps.catalog
-        period = "Veride hiç sipariş yok."
-        if catalog.first_date:
-            first, last = (format_value(day, "tarih") for day in (catalog.first_date, catalog.last_date))
-            period = f"Veri {first} ile {last} arasını kapsıyor."
-        notes.append(f"Bugünün tarihi {format_value(deps.today.isoformat(), 'tarih')} olarak alındı. {period}")
-    return notes
-
-
-def make_reply(question: str, candidate: Candidate, deps: Deps, usages: list[Usage]) -> Reply:
-    """Seçilen adayı kullanıcının göreceği cevaba çevirir. `usages`, bu soru için yapılan bütün çağrılardır."""
-    answer = candidate.answer
-    if candidate.error:
-        return Reply(None, None, FAILED, usages, candidate.error)
-    if answer.type == "refuse":
-        return Reply(None, None, _refusal(question, answer, deps), usages)
-    if answer.type == "clarify":
-        asked, options = _clarification(question, answer, deps)
-        lines = [asked, *(f"{number}) {option}" for number, option in enumerate(options, 1))]
-        return Reply(None, None, "\n".join(lines), usages)
-    if candidate.missing:
-        text = f"{_not_found(candidate, question, deps)} {_stored_values(candidate.missing, deps)}"
-        return Reply(None, None, mask_emails(text), usages)
-    sources = _sources(question, answer, deps)
-    text = render(answer.answer_template or "", answer.columns, candidate.result, answer.assumptions, sources,
-                  _notes(candidate, sources, deps))
-    rows = [[mask_emails(value) for value in row] for row in candidate.result.rows]
-    return Reply(candidate.sql, rows, text, usages)
+    options = [option for option in decision.options if one_line(option.label)]
+    # Seçenek, çalışmış bir SQL'i anlatır. Bu yüzden o SQL'lerdeki sayılar da kaynaktır.
+    ready_sql = " ".join(candidate.answer.sql for candidate in shown if candidate.result)
+    asked, labels = clarification(decision.question, [option.label for option in options],
+                                  text_sources(question, ready_sql, deps.today, deps.catalog))
+    reply = user.ask(asked, labels) if user.can_be_asked() else ""
+    # Uzunluk sınırı ilk soruya ve cevaba ayrı uygulanır: kodun eklediği metin kullanıcının hatası değildir.
+    if len(reply) > LIMITS.question_chars:
+        return _Step(text=f"Cevabınız çok uzun. Lütfen en fazla {LIMITS.question_chars} karakterle yazın.")
+    if reply:
+        choice = _chosen(reply, labels)
+        candidate = None if choice is None else query_of(options[choice])
+        if candidate:
+            return _Step(candidate)
+        meaning = reply if choice is None else labels[choice]
+        # Sorulan soru da eklenir: "Evet" gibi bir cevap tek başına anlaşılmaz.
+        return _Step(question=one_line(f"{question} Netleştirme sorusu: {asked} Cevap: {meaning}"))
+    if user.present:  # boş cevap ya da soru hakkının bitmesi
+        for option in options:
+            candidate = query_of(option)
+            if candidate and candidate.result:
+                return _Step(candidate, f'Soru netleştirilmedi, "{one_line(option.label)}" seçeneği kullanıldı.')
+    return _Step(text=clarification_text(asked, labels))
 
 
 # --- Akış ---
 
+def _panel(mode: str) -> list[AgentSpec]:
+    names = {"single": (SINGLE_AGENT,), "review": (SINGLE_AGENT,), "vote": VOTE_AGENTS}[mode]
+    return [AGENTS[name] for name in names]
+
+
+def _run_round(question: str, deps: Deps, user_present: bool,
+               usages: list[Usage]) -> tuple[list[Candidate], Vote, CheckerDecision | None]:
+    """Ajanlar, oylama ve gerekiyorsa kontrolcü. Kontrolcü gerekmediyse karar None'dır."""
+    candidates = run_panel(_panel(deps.mode), question, deps, user_present)
+    retries = LIMITS.checker_retries
+    while True:
+        usages += [usage for candidate in candidates for usage in candidate.usages]
+        voted = vote(candidates)
+        if not needs_checker(deps.mode, voted):
+            return candidates, voted, None
+        can_retry = retries > 0 and any(map(_can_fix, candidates))
+        decision = _decide(question, voted, deps, user_present, can_retry, usages)
+        if decision.decision != "retry":
+            return candidates, voted, decision
+        retries -= 1
+        candidates = _run_again(candidates, question, deps, user_present, decision.reason)
+
+
 def answer_question(question: str, deps: Deps, ask_user: AskUser | None = None) -> Reply:
     """Soruyu cevaplar. `ask_user` yoksa kullanıcıya hiçbir şey sorulmaz."""
-    if deps.mode != "single":
-        raise ValueError(f"Bu düzen henüz yok: {deps.mode}")
     user = _User(ask_user)
     usages: list[Usage] = []
     try:
@@ -315,21 +274,24 @@ def answer_question(question: str, deps: Deps, ask_user: AskUser | None = None) 
     except InputError as error:
         return Reply(None, None, str(error), usages)
     while True:  # her yeni tur kullanıcıya bir soru harcar, bu yüzden döngü sınırlıdır
-        # Soru hakkı bitince ajana "kullanıcı yok" denir. Böylece ajan soru sormak yerine varsayımını yazar.
-        candidate = run_agent(AGENTS[SINGLE_AGENT], question, deps, user_present=user.can_be_asked())
-        usages += candidate.usages
-        if not candidate.error and candidate.answer.type == "clarify" and user.can_be_asked():
-            asked, options = _clarification(question, candidate.answer, deps)
-            reply = user.ask(asked, options)
-            # Uzunluk sınırı ilk soruya ve cevaba ayrı uygulanır: kodun eklediği metin kullanıcının hatası değildir.
-            if len(reply) > LIMITS.question_chars:
-                text = f"Cevabınız çok uzun. Lütfen en fazla {LIMITS.question_chars} karakterle yazın."
-                return Reply(None, None, text, usages)
-            if reply:
-                choice = _chosen(reply, options)
-                meaning = reply if choice is None else options[choice]
-                # Sorulan soru da eklenir: "Evet" gibi bir cevap tek başına anlaşılmaz.
-                question = one_line(f"{question} Netleştirme sorusu: {asked} Cevap: {meaning}")
+        # Soru hakkı bitince modellere "kullanıcı yok" denir. Böylece soru sormak yerine varsayım yazarlar.
+        candidates, voted, decision = _run_round(question, deps, user.can_be_asked(), usages)
+        if not voted.groups:
+            errors = dict.fromkeys(candidate.error for candidate in candidates)
+            return Reply(None, None, FAILED, usages, "; ".join(errors))
+        mixed = _has_mixed_request(voted)
+        candidate, assumption = voted.winner, None
+        if decision and decision.decision == "refuse":
+            return Reply(None, None, refusal_text(decision.refusal_reason, mixed, ""), usages)
+        if decision and decision.decision == "pick":
+            candidate, assumption = _candidate_at(voted.shown, decision.pick), decision.assumption
+        if decision and decision.decision == "ask":
+            step = _ask(question, decision, voted.shown, deps, user)
+            if step.text:
+                return Reply(None, None, step.text, usages)
+            if step.question:
+                question = step.question
                 continue
+            candidate, assumption = step.candidate, step.assumption
         _choose_missing_values(candidate, question, deps, user)
-        return make_reply(question, candidate, deps, usages)
+        return make_reply(question, candidate, deps, usages, assumption, mixed)

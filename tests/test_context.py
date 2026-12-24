@@ -159,8 +159,8 @@ def test_period_names_in_the_prompt_pass_the_text_check(dev_catalog):
 # --- Prompt'taki hazır SQL parçaları çalışır ---
 
 def rows_where(path, view, condition, matches=None, today=TODAY):
-    """Prompt'tan alınan koşula uyan sipariş tarihlerini ya da kategori adlarını döndürür."""
-    column = {"v_orders": "order_date", "v_categories": "name"}[view]
+    """Prompt'tan alınan koşula uyan sipariş tarihlerini, kategori ya da müşteri adlarını döndürür."""
+    column = {"v_orders": "order_date", "v_categories": "name", "v_customers": "full_name"}[view]
     sql = f"SELECT {column} FROM {view} WHERE {condition} ORDER BY 1"
     assert check_sql(sql, set(matches or {})) is None
     final = attach_views(fill(sql, matches or {}, today), Catalog.load(path).views)
@@ -188,11 +188,16 @@ def test_exclusion_snippets(make_db, dev_catalog):
                        {"category_id": 3, "name": "Oyuncak"}],
         "orders": [{"order_ts": "2025-05-01 12:00:00", "coupon_code": "LODOS7"},
                    {"order_ts": "2025-05-02 12:00:00", "coupon_code": "OKUL15"}, {"order_ts": "2025-05-03 12:00:00"}],
+        "customers": [{"full_name": "Biri", "city": "Ankara"}, {"full_name": "Diğeri", "city": "İzmir"},
+                      {"full_name": "Şehirsiz"}],
     })
     for prompt in all_prompts(dev_catalog):
         rules = section(prompt, "SQL KURALLARI")
         category = re.search(r"`(NOT \(name IN .+?)`", rules)[1]
         coupon = re.search(r"`(\(coupon_code IS NULL .+?)`", rules)[1]
+        city = re.search(r"`(\(city IS NULL .+?)`", rules)[1]
+        assert "varsayım" in line_with(rules, "(city IS NULL")
+        assert rows_where(path, "v_customers", city, {"deger1": ["Ankara"]}) == ["Diğeri", "Şehirsiz"]
         assert rows_where(path, "v_categories", category, {"deger1": ["Bahçe"]}) == ["Oyuncak"]
         assert rows_where(path, "v_orders", coupon, {"deger1": ["LODOS7"]}) == ["2025-05-02", "2025-05-03"]
 

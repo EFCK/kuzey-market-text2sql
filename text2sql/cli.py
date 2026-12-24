@@ -86,8 +86,6 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if (args.batch is None) != (args.out is None):
         parser.error("--batch ve --out birlikte kullanılır.")
-    if args.mode != "single":
-        raise CliError(f"--mode {args.mode} henüz kullanılamıyor. Şimdilik yalnızca --mode single çalışır.")
     return args
 
 

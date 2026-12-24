@@ -267,13 +267,13 @@ Oylamayı model değil, kod yapar. Sonuçlar bilgisayardan çıkmaz.
 3. En kalabalık grup kazanır. Cevapta bu grupta varsayım yazan ilk ajanın (A1 → A6) SQL'i, şablonu ve varsayımları kullanılır. Hiçbiri varsayım yazmadıysa ilk ajan kullanılır. Böylece bir ajanın fark ettiği belirsizlik kaybolmaz (REQ-5).
 4. Kazanan sonuç oyların yarısından fazlasını alamazsa çoğunluk yoktur ve kontrolcü çalışır. Çoğunluk netleştirme isterse ya da tek bir ajan bile karışık istek görürse de kontrolcü çalışır.
 
-**Erken durdurma:** 3 ajanlı düzende önce 2, 5 ajanlı düzende önce 3 ajan çalışır. Hepsi aynı sonucu verirse çoğunluk kesindir ve kalan ajanlar çalışmaz. Farklıysa kalanlar da çalışır. Bu yöntem tam oylamayla aynı sonucu verir, yalnızca çağrı sayısını azaltır. 2+1 bu yüzden ayrı bir düzen değildir, 3 ajanlı oylamanın ucuz halidir.
+**Erken durdurma:** 3 ajanlı düzende önce 2, 5 ajanlı düzende önce 3 ajan çalışır. Hepsi aynı sonucu verirse çoğunluk kesindir ve kalan ajanlar çalışmaz. Farklıysa kalanlar da çalışır. Bu yöntem tam oylamayla aynı sonucu verir ve çağrı sayısını azaltır. Tek kaybı şudur: çalışmayan ajanın yazacağı varsayım ya da göreceği karışık istek bilinmez. 2+1 bu yüzden ayrı bir düzen değildir, 3 ajanlı oylamanın ucuz halidir.
 
 ### Kontrolcü
 
 Ayrı ve temiz bir Opus çağrısıdır. SQL'in doğru şeyi hedefleyip hedeflemediğine bakar.
 
-- **Gördükleri:** soru, iş kuralları, view tanımları, seçili örnek değerler, her farklı gruptan birer SQL, cevap şablonları, sütun biçimleri, varsayımlar, ajanların netleştirme istekleri ve terminalde kullanıcı olup olmadığı.
+- **Gördükleri:** soru, iş kuralları, view tanımları, seçili örnek değerler, her farklı gruptan birer SQL, cevap şablonları, sütun biçimleri, varsayımlar, netleştirme isteyen ilk ajanın sorusu ve terminalde kullanıcı olup olmadığı. Bütün netleştirme istekleri gösterilseydi oy sayısı belli olurdu.
 - **Görmedikleri:** sorgu sonuçları, hangi SQL'in kaç oy aldığı, SQL'i hangi modelin yazdığı.
 
 | Karar | Ne zaman | Sonra |
@@ -282,6 +282,10 @@ Ayrı ve temiz bir Opus çağrısıdır. SQL'in doğru şeyi hedefleyip hedeflem
 | `retry` | Hiçbiri doğru değil ya da netleştirme gereksiz, çünkü makul bir varsayım var | Gerekçe ya da kullanılacak varsayım ajanlara döner |
 | `refuse` | İstek yasak ya da mesajda yasak bir istek de var | Sabit ret metni gösterilir (Bölüm 8.4) |
 | `ask` | Kullanıcı var, birden fazla yorum var ve hiçbiri makul varsayım değil. Kullanıcı yoksa yalnızca hiçbir SQL soruya uymuyorsa | Netleştirme sorusu ve seçenekler döner |
+
+**Belirsizlik cevapta kalır:** Bir ajan netleştirme istediyse ya da çoğunluk çıkmadıysa ve seçilen cevapta varsayım yoksa kod "soru birden fazla şekilde yorumlanabilir" cümlesini ekler. Kullanıcı soruyu kendisi netleştirdiyse bu cümle eklenmez.
+
+**Kontrolcü çalışmazsa:** Karar gelmezse ya da uygulanamazsa kod en kalabalık grubu kullanır ve belirsizliği yazar. Bir ajan karışık istek gördüyse mesajın tamamı reddedilir.
 
 Her itiraz hangi kuralın, SQL'in neresinde bozulduğunu söyler. Tarz ve performans itirazı geçerli değildir.
 
@@ -475,9 +479,10 @@ python ask.py --db ecommerce_dev.db --batch questions.json --out results.json
 - **Beklenen cevap:** Sayı değil, elle yazılmış referans SQL. Böylece set başka veritabanında da çalışır.
 - **Ayrım:** Yeni soruların bir bölümü "kör" settir. Prompt bu sorulara bakılarak değiştirilmez. Rapor iki bölümü ayrı verir.
 - **İkinci veritabanı:** Bir betik, aynı şemada farklı değerler içeren bir kopya üretir (yıl 2025 kalır; siparişler, tutarlar, müşteriler, şehir yazımları, kuponlar ve kategori dağılımı değişir). Gizli testi taklit eder. Orijinal dosya değişmez.
+- **Sabit gün:** Ölçümde bugünün tarihi 15 Ocak 2026 kabul edilir. Böylece "geçen ay" Aralık 2025 olur ve cevap 0 çıkmaz. Teslim edilen program gerçek tarihi kullanır.
 - **Karşılaştırma:** Satırlar karşılaştırılır. Sayılarda 0,01 tolerans vardır. Sıra yalnızca soru sıralama istiyorsa önemlidir.
 - **Davranış soruları:** Beklenen tür (`clarify`, `refuse`, varsayım yazma) ile karşılaştırılır.
-- **Tek kayıttan ölçüm:** 6 ajanın her soru için yazdığı SQL kaydedilir. Kod aynı kayıttan aşağıdaki düzenlerin doğruluğunu, ortalama çağrı sayısını ve maliyetini hesaplar. Yalnızca kontrolcü ek çağrı ister. Kontrolcünün geri gönderdiği sorular kayıttan hesaplanamaz ve ayrı sayılır.
+- **Tek kayıttan ölçüm:** 6 ajanın her soru için yazdığı SQL kaydedilir. Kod aynı kayıttan aşağıdaki düzenlerin doğruluğunu, ortalama çağrı sayısını ve maliyetini hesaplar. Düzenler ayrı bir kopya akışla değil, programın kendi akışıyla hesaplanır: model yerine kayıt cevap verir. Kontrolcü çağrıları ve onun geri gönderdiği sorular da aynı kayda yazılır. Geri gönderilen sorular raporda ayrıca sayılır.
 
   | Ajan sayısı | Denenen dağılımlar |
   |---|---|
@@ -505,14 +510,18 @@ case-study_text2sql/
 │   ├── database.py        # güvenli bağlantı, authorizer, sınırlar
 │   ├── views.py           # view tanımları, şehir eşleme, SQL birleştirme
 │   ├── context.py         # şema metni, iş kuralları, seçili örnekler
+│   ├── text.py            # metin karşılaştırma ve SQL tırnağı
 │   ├── values.py          # arama köklerini gerçek değerlerle eşleştirme
 │   ├── config.py          # modeller, ajan listesi, sınırlar
 │   ├── examples.py        # sabit soru-SQL örnekleri
 │   ├── guards.py          # girdi, SQL ve metin kontrolleri, ret metinleri
 │   ├── llm.py             # ajan ve kontrolcü çağrıları
+│   ├── agent.py           # tek ajan: SQL yazma, denetim, çalıştırma, düzeltme döngüsü
 │   ├── voting.py          # sonuç karşılaştırma ve oylama
-│   ├── pipeline.py        # akış ve düzeltme döngüsü
-│   └── answer.py          # sonuç kontrolü, biçim, şablon
+│   ├── pipeline.py        # sorunun baştan sona akışı, kontrolcü, kullanıcıya soru
+│   ├── reply.py           # kullanıcının göreceği cevap, ret ve netleştirme metinleri
+│   ├── answer.py          # sonuç kontrolü, biçim, şablon
+│   └── cli.py             # komut satırı seçenekleri, toplu çalıştırma, kullanım kaydı
 ├── eval/                  # sorular, referans SQL, çalıştırıcı, ikinci DB betiği
 ├── tests/                 # güvenlik, view, şablon ve akış testleri
 ├── docs/                  # değerlendirme raporu (DEL-3), tasarım notu (DEL-4)

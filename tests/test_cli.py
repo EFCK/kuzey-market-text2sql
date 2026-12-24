@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from conftest import sha256
-from fakes import USAGE, FakeModel, agent_answer
+from fakes import USAGE, FakeModel, agent_answer, decide
 
 from text2sql import cli
 from text2sql.answer import ColumnFormat
@@ -28,6 +28,7 @@ TABLES = {
 COUNT = agent_answer(sql="SELECT COUNT(*) AS adet FROM v_orders", answer_template="{adet} sipariş verildi.",
                      columns=[ColumnFormat("adet", "Sipariş sayısı", "adet")])
 CLARIFY = agent_answer("clarify", message="Hangi ölçü?", options=["Ciro", "Adet"])
+ASK = decide("ask", question="Hangi ölçü?", options=[("Ciro", None), ("Adet", None)])
 QUESTION = "Kaç sipariş var?"
 
 
@@ -173,7 +174,7 @@ def test_today_is_the_date_in_turkey(ask, capsys, monkeypatch):
 
 def test_user_sees_numbered_options(ask, terminal, capsys):
     prompts = terminal("2")
-    assert ask(CLARIFY, COUNT) == 0
+    assert ask(CLARIFY, ASK, COUNT) == 0
     assert "Hangi ölçü?\n1) Ciro\n2) Adet\n" in capsys.readouterr().out
     assert len(prompts) == 1
 
@@ -181,33 +182,33 @@ def test_user_sees_numbered_options(ask, terminal, capsys):
 @pytest.mark.parametrize("reply", ["", EOFError(), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bozuk")])
 def test_no_reply_ends_with_the_question(reply, ask, terminal, capsys):
     terminal(reply)
-    assert ask(CLARIFY) == 0
+    assert ask(CLARIFY, ASK) == 0
     assert capsys.readouterr().out.count("Hangi ölçü?") == 2  # biri sorulan soru, biri cevap
 
 
 def test_ctrl_c_stops_without_traceback(ask, terminal, capsys):
     terminal(KeyboardInterrupt())
-    assert ask(CLARIFY) == 130
+    assert ask(CLARIFY, ASK) == 130
     assert "Traceback" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("stdin, stdout", [(False, True), (True, False), (False, False)])
 def test_no_prompt_without_terminal(stdin, stdout, ask, terminal, capsys):
     prompts = terminal(stdin=stdin, stdout=stdout)
-    assert ask(CLARIFY) == 0
+    assert ask(CLARIFY, ASK) == 0
     assert prompts == []
     assert "Hangi ölçü?" in capsys.readouterr().out
 
 
 def test_closed_stdin_is_not_a_terminal(ask, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", None)
-    assert ask(CLARIFY) == 0
+    assert ask(CLARIFY, ASK) == 0
     assert "Hangi ölçü?" in capsys.readouterr().out
 
 
 def test_batch_never_prompts(batch, terminal):
     prompts = terminal()
-    code, results = batch(items(1), CLARIFY)
+    code, results = batch(items(1), CLARIFY, ASK)
     assert (code, prompts) == (0, [])
     assert results[0]["answer"] == "Hangi ölçü?\n1) Ciro\n2) Adet"
     assert results[0]["sql"] is results[0]["rows"] is None
@@ -403,12 +404,18 @@ def test_log_cannot_change_the_database(db, tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize("argv", [
     [], ["--db", "k.db"], ["--question", "a"], ["--db", "k.db", "--question", "a", "--batch", "b.json"],
     ["--db", "k.db", "--batch", "b.json"], ["--db", "k.db", "--question", "a", "--out", "c.json"],
-    ["--db", "k.db", "--question", "a", "--mode", "yok"],
-    ["--db", "k.db", "--question", "a", "--mode", "vote"], ["--db", "k.db", "--question", "a", "--mode", "review"]])
+    ["--db", "k.db", "--question", "a", "--mode", "yok"]])
 def test_wrong_options_exit_with_message(argv, capsys):
     assert cli.main(argv, FakeModel([])) == 2
     out, err = capsys.readouterr()
     assert out == "" and err and "Traceback" not in err
+
+
+@pytest.mark.parametrize("mode,script", [
+    ("review", [COUNT, decide("pick", pick=1)]), ("vote", {"A1": [COUNT], "A2": [COUNT]})])
+def test_every_mode_answers(mode, script, db, capsys):
+    assert cli.main(["--db", str(db), "--question", QUESTION, "--mode", mode], FakeModel(script)) == 0
+    assert "2 sipariş verildi." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", ["yok.db", "metin.db"])

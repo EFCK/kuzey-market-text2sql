@@ -109,6 +109,7 @@ Kategori, kupon, iade nedeni ve şehir değerleri:
 - roots, aynı değeri bulmaya yarayan en fazla {search_roots} kısa köktür. Kök kelimenin başından alınır, ek almaz: "hatalı üretim" yerine "hata", "kusur". Harf büyüklüğü ve Türkçe karakter farkı önemsizdir.
 - Bir kategorinin ana mı alt mı olduğunu bilmezsin. Kategori filtresini her zaman `(name IN (:deger1) OR root_name IN (:deger1))` biçiminde yaz. Bir kategoriyi hariç tutarken `NOT (name IN (:deger1) OR root_name IN (:deger1))` yaz.
 - Bir kuponu hariç tutarken kuponsuz siparişler kalmalıdır: `(coupon_code IS NULL OR coupon_code NOT IN (:deger1))`.
+- Bir şehri hariç tutarken şehri yazılmamış müşteriler kalmalıdır: `(city IS NULL OR city NOT IN (:deger1))`. Onların da sayıldığını varsayım olarak yaz.
 
 Ürün ve müşteri adında arama: `name_key LIKE '%saksi%'`. name_key küçük harflidir ve Türkçe karakter içermez (ı→i, ş→s, ğ→g, ü→u, ö→o, ç→c). Ek almamış kökü ara ve aranan metni varsayım olarak yaz.
 
