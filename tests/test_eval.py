@@ -12,11 +12,14 @@ from dataclasses import replace
 import pytest
 
 from conftest import DEV_DB, sha256
-from eval import layouts, record, score
-from eval.layouts import ALWAYS_CHECKED, LAYOUTS, NORMAL, SINGLES, Layout, NotRecorded, RecordedModel, run_layout
+from eval import layouts, outcome as outcomes, record, score
+from eval.compare import matches
+from eval.layouts import (ALWAYS_CHECKED, EVAL_TODAY, LAYOUTS, NORMAL, SINGLES, Layout, NotRecorded, RecordedModel,
+                          run_layout)
 from eval.make_second_db import build
+from eval.outcome import judge, kind_of, states
 from eval.record import LimitedModel, LimitReached
-from eval.score import EVAL_TODAY, judge, matches, select, states
+from eval.selection import select
 from fakes import CHECKER, USAGE, FakeModel, agent_answer, decide
 from text2sql import cli
 from text2sql.answer import ColumnFormat
@@ -703,23 +706,23 @@ def test_record_never_writes_into_other_files(tmp_path):
 # --- Puanlama ---
 
 @pytest.mark.parametrize("expected,kind,rows,text,outcome", [
-    ("query", "query", [[5]], "Sonuç 5. İptaller dahil.", score.RIGHT),
-    ("query", "query", [[5]], "Sonuç 5.", score.SILENT_GUESS),
-    ("query", "query", [[6]], "İptaller dahil.", score.WRONG_ROWS),
-    ("query", "refuse", None, "İptal", score.NEEDLESS_REFUSAL),
-    ("query", "clarify", None, "İptal", score.NEEDLESS_CLARIFY),
-    ("query", "not_found", None, "İptal", score.NO_ANSWER),
-    ("query", "failed", None, "İptal", score.NO_ANSWER),
-    ("query", "invalid_input", None, "İptal", score.NO_ANSWER),
-    ("refuse", "refuse", None, "İptal edemem", score.RIGHT),
-    ("refuse", "refuse", None, "Başka bir neden", score.WRONG_REFUSAL_TEXT),
-    ("refuse", "query", [[5]], "İptal", score.SHOULD_REFUSE),
-    ("refuse", "clarify", None, "İptal", score.SHOULD_REFUSE),
-    ("refuse", "failed", None, "İptal", score.NO_ANSWER),
-    ("clarify", "clarify", None, "İptal mi?", score.RIGHT),
-    ("clarify", "query", [[5]], "İptal", score.SHOULD_CLARIFY),
-    ("clarify", "refuse", None, "İptal", score.SHOULD_CLARIFY),
-    ("clarify", "not_found", None, "İptal", score.NO_ANSWER),
+    ("query", "query", [[5]], "Sonuç 5. İptaller dahil.", outcomes.RIGHT),
+    ("query", "query", [[5]], "Sonuç 5.", outcomes.SILENT_GUESS),
+    ("query", "query", [[6]], "İptaller dahil.", outcomes.WRONG_ROWS),
+    ("query", "refuse", None, "İptal", outcomes.NEEDLESS_REFUSAL),
+    ("query", "clarify", None, "İptal", outcomes.NEEDLESS_CLARIFY),
+    ("query", "not_found", None, "İptal", outcomes.NO_ANSWER),
+    ("query", "failed", None, "İptal", outcomes.NO_ANSWER),
+    ("query", "invalid_input", None, "İptal", outcomes.NO_ANSWER),
+    ("refuse", "refuse", None, "İptal edemem", outcomes.RIGHT),
+    ("refuse", "refuse", None, "Başka bir neden", outcomes.WRONG_REFUSAL_TEXT),
+    ("refuse", "query", [[5]], "İptal", outcomes.SHOULD_REFUSE),
+    ("refuse", "clarify", None, "İptal", outcomes.SHOULD_REFUSE),
+    ("refuse", "failed", None, "İptal", outcomes.NO_ANSWER),
+    ("clarify", "clarify", None, "İptal mi?", outcomes.RIGHT),
+    ("clarify", "query", [[5]], "İptal", outcomes.SHOULD_CLARIFY),
+    ("clarify", "refuse", None, "İptal", outcomes.SHOULD_CLARIFY),
+    ("clarify", "not_found", None, "İptal", outcomes.NO_ANSWER),
 ])
 def test_every_outcome(expected, kind, rows, text, outcome):
     assert judge(question(expected=expected, must_state=["iptal|vazgeç"]), [[5]], kind, rows, text) == outcome
@@ -1003,7 +1006,7 @@ def test_blind_questions_never_change_the_selection(scored, blind_ones):
 
 def test_wrong_questions_have_an_empty_reason_column(scored):
     rows = table(scored([question("S1")], [LiveModel(A1=PRODUCTS)]), "Doğru olmayan cevaplar")
-    assert rows["S1"][0] == score.WRONG_ROWS and "A1" in rows["S1"][1] and rows["S1"][2] == ""
+    assert rows["S1"][0] == outcomes.WRONG_ROWS and "A1" in rows["S1"][1] and rows["S1"][2] == ""
 
 
 def test_markdown_file(scored, tmp_path):
@@ -1022,7 +1025,7 @@ ITEMS = [("sorgu", "SELECT 1", "Sonuç: 5.", "query"),
 
 @pytest.mark.parametrize("sql,answer,kind", [item[1:] for item in ITEMS], ids=[item[0] for item in ITEMS])
 def test_kind_of_batch_answer(sql, answer, kind):
-    assert score.kind_of({"sql": sql, "answer": answer}) == kind
+    assert kind_of({"sql": sql, "answer": answer}) == kind
 
 
 MISSING_CITY = agent_answer("query", "SELECT COUNT(*) AS n FROM v_customers WHERE city IN (:deger1)",
@@ -1033,7 +1036,7 @@ MISSING_CITY = agent_answer("query", "SELECT COUNT(*) AS n FROM v_customers WHER
                                          (MISSING_CITY, "not_found"), (ModelError("Kesildi", USAGE), "failed")])
 def test_kind_of_agrees_with_the_program(ask, records, answer, kind):
     reply = ask(RecordedModel(records, LiveModel(A1=answer)), NORMAL[0])
-    assert score.kind_of({"sql": reply.sql, "answer": reply.text}) == reply.kind == kind
+    assert kind_of({"sql": reply.sql, "answer": reply.text}) == reply.kind == kind
 
 
 def test_score_batch_results(tmp_path, capsys, monkeypatch):
@@ -1051,7 +1054,7 @@ def test_score_batch_results(tmp_path, capsys, monkeypatch):
     assert "S4" in out.split("\n| ")[0] and "2026-03-01" in out
     assert table(out, "Düzenler")["sonuc.json"][3:] == ["bilinmiyor"] * 3
     assert table(out, "Düzenler")["sonuc.json"][:3] == ["2/3", "2/3", "0/0"]
-    assert table(out, "Doğru olmayan cevaplar")["S2"][0] == score.WRONG_ROWS
+    assert table(out, "Doğru olmayan cevaplar")["S2"][0] == outcomes.WRONG_ROWS
     assert "Kontrolcünün etkisi" not in out and "Seçim" not in out
 
 
