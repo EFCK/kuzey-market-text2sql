@@ -374,7 +374,7 @@
       "adet|aded|kayıt sayı|kaydı sayı|iade sayı",
       "doğrudan|alt kategori|ana kategori|alt düzey"
     ],
-    "blind": true
+    "blind": false
   },
   {
     "id": "S29",

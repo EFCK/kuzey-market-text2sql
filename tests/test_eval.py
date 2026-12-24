@@ -16,7 +16,7 @@ from eval import layouts, record, score
 from eval.layouts import ALWAYS_CHECKED, LAYOUTS, NORMAL, SINGLES, Layout, NotRecorded, RecordedModel, run_layout
 from eval.make_second_db import build
 from eval.record import LimitedModel, LimitReached
-from eval.score import EVAL_TODAY, Score, judge, matches, select, states
+from eval.score import EVAL_TODAY, judge, matches, select, states
 from fakes import CHECKER, USAGE, FakeModel, agent_answer, decide
 from text2sql import cli
 from text2sql.answer import ColumnFormat
