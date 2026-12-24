@@ -147,6 +147,18 @@ def test_returned_quantity_rule(dev_catalog):
     assert "SUM(quantity)" in example["sql"] and any("kaydı" in text for text in example["assumptions"])
 
 
+def test_single_top_question_gets_only_the_top_row(dev_catalog):
+    """"İadeler daha çok hangi kategoriden geliyor?" gibi bir soruya bütün kategoriler listelenmez."""
+    for method in ("direct", "divide", "plan"):
+        output = section(agent_prompt(dev_catalog, method, TODAY), "CEVAP ŞABLONU VE SÜTUNLAR")
+        rule = line_with(output, "yalnızca birinciyi")
+        assert '"en çok hangi …"' in rule and '"daha çok hangi …"' in rule and "LIMIT 1" in rule
+        assert "bütün listeyi verme" in rule.lower()
+        assert '"hangileri"' in line_with(output, "bütün satırlar kalır")  # gerçekten liste isteyen sorular kısalmaz
+    checklist = section(checker_prompt(dev_catalog, TODAY), "KONTROL LİSTESİ")
+    assert "yalnızca birinciyi" in line_with(checklist, "LIMIT soruya uygun mu?")
+
+
 def test_only_agents_have_the_ambiguity_section(dev_catalog):
     *agents, checker = all_prompts(dev_catalog)
     for prompt in agents:

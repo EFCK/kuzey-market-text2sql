@@ -123,6 +123,8 @@ Bugünün tarihi: `:bugun` yaz, tırnak koyma, tarihi kendin yazma. Kod yerine '
 
 _OUTPUT = """# CEVAP ŞABLONU VE SÜTUNLAR
 - SQL yalnızca sorulan sütunları döndürür. Önce kırılım, sonra ölçü gelir. Listeyi sorunun istediği sıraya koy, zaman kırılımını eskiden yeniye sırala.
+- Soru tek bir birinciyi soruyorsa ("en çok hangi …", "daha çok hangi …", "en yüksek … hangisi") SQL yalnızca birinciyi ve ölçüsünü döndürür: `ORDER BY … LIMIT 1`. Bütün listeyi verme. Şablon birincinin adını söyler.
+- Soru liste istiyorsa ("hangileri", "ilk 5", "sırala", "göre dağılım") ya da eşit olanların hepsini istiyorsa istenen bütün satırlar kalır.
 - columns, SQL'in her sütununu aynı ad ve sırayla içerir. title kısa Türkçe başlıktır. kind şunlardan biridir:
 {kinds}
 - answer_template en fazla {template_chars} karakterlik Türkçe bir cümledir. `{{sutun}}`, sonucun ilk satırındaki değerle dolar.
@@ -163,7 +165,7 @@ Her aday için sırayla bak:
 4. Dönem ve tarih sütunu doğru mu? (BR-3)
 5. Müşteri sayımında silinmiş hesaplar çıkarılmış mı? Ciroda ise dahil mi? (BR-4)
 6. "Satıştaki ürün" yalnızca aktif ürünler mi? Ciroda pasif ürünler dahil mi? (BR-5)
-7. Kırılım, sıralama ve LIMIT soruya uygun mu?
+7. Kırılım, sıralama ve LIMIT soruya uygun mu? Tek bir birinci soruluyorsa SQL bütün listeyi değil, yalnızca birinciyi mi döndürüyor?
 8. JOIN satırları çoğaltıp toplamı şişiriyor mu?
 9. Müşteriler ada göre değil customer_id ile mi gruplanmış?
 10. Sorudaki belirsizlik varsayımlarda yazılı mı?
