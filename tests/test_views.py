@@ -17,7 +17,7 @@ SAMPLE_SQL = {
     "V4": "SELECT COUNT(*) AS n FROM v_customers c WHERE c.is_deleted = 0 "
           "AND NOT EXISTS (SELECT 1 FROM v_orders o WHERE o.customer_id = c.customer_id)",
     "V5": f"{REVENUE} JOIN v_products p USING (product_id) JOIN v_categories k USING (category_id) "
-          f"WHERE {YEAR} AND (k.name IN ('Elektronik') OR k.root_name IN ('Elektronik'))",
+          f"WHERE {YEAR} AND (k.name IN ('Elektronik') OR k.parent_name IN ('Elektronik') OR k.root_name IN ('Elektronik'))",
     "V6": "SELECT o.order_month, ROUND(SUM(i.line_revenue), 2) AS ciro FROM v_order_items i "
           f"JOIN v_orders o USING (order_id) WHERE {YEAR} GROUP BY 1 ORDER BY 1",
 }
@@ -119,10 +119,12 @@ def test_order_times_are_turkish_time(make_db):
         ["2025-04-01 00:30:00", "2025-04-01", "2025-04"]]
 
 
-def test_root_name_of_deep_category(make_db):
+def test_parent_and_root_name_of_deep_category(make_db):
+    """Ana kategoride iki ad da kendi adıdır. NULL olsaydı `NOT (…)` filtresi ana kategorileri düşürürdü."""
     path = make_db({"categories": [{"category_id": 1, "name": "A"}, {"category_id": 2, "name": "B", "parent_id": 1},
                                    {"category_id": 3, "name": "C", "parent_id": 2}]})
-    assert run(path, "SELECT name, root_name FROM v_categories ORDER BY 1") == [["A", "A"], ["B", "A"], ["C", "A"]]
+    assert run(path, "SELECT name, parent_name, root_name FROM v_categories ORDER BY 1") == [
+        ["A", "A", "A"], ["B", "A", "A"], ["C", "B", "A"]]
 
 
 def test_attached_sql_runs_on_plain_connection(dev_db):

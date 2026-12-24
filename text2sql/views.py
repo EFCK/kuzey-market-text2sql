@@ -15,7 +15,7 @@ VIEW_COLUMNS: dict[str, tuple[str, ...]] = {
                       "unit_price", "discount_amount", "line_revenue"),
     "v_customers": ("customer_id", "full_name", "name_key", "city", "email_domain", "signup_date", "is_deleted"),
     "v_products": ("product_id", "name", "name_key", "category_id", "list_price", "is_active"),
-    "v_categories": ("category_id", "name", "parent_id", "root_name"),
+    "v_categories": ("category_id", "name", "parent_id", "parent_name", "root_name"),
     "v_returns": ("return_id", "order_item_id", "return_date", "quantity", "reason", "refund_amount"),
 }
 
@@ -69,12 +69,13 @@ def build_views(raw_cities: list[str]) -> dict[str, str]:
         "v_products":
             f"SELECT product_id, name, {_name_key('name')} AS name_key, category_id, list_price, is_active "
             "FROM main.products",
+        # Ana kategorinin üst adı kendi adıdır. NULL olsaydı `NOT (… OR parent_name IN (…))` ana kategorileri düşürürdü.
         "v_categories":
-            "WITH RECURSIVE tree(category_id, name, parent_id, root_name) AS ("
-            "SELECT category_id, name, parent_id, name FROM main.categories WHERE parent_id IS NULL "
-            "UNION ALL SELECT c.category_id, c.name, c.parent_id, t.root_name "
+            "WITH RECURSIVE tree(category_id, name, parent_id, parent_name, root_name) AS ("
+            "SELECT category_id, name, parent_id, name, name FROM main.categories WHERE parent_id IS NULL "
+            "UNION ALL SELECT c.category_id, c.name, c.parent_id, t.name, t.root_name "
             "FROM main.categories c JOIN tree t ON c.parent_id = t.category_id) "
-            "SELECT category_id, name, parent_id, root_name FROM tree",
+            "SELECT category_id, name, parent_id, parent_name, root_name FROM tree",
         "v_returns":
             "SELECT return_id, order_item_id, return_date, quantity, reason, refund_amount FROM main.returns",
     }

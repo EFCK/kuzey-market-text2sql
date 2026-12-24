@@ -95,7 +95,7 @@ def test_prompt_lists_everything_the_code_allows(dev_catalog):
         assert ", ".join(sorted(ALLOWED_FUNCTIONS)) in prompt
         assert all(f"`{reason}`" in prompt for reason in REFUSALS)
         assert all(f"`{kind}`" in prompt for kind in COLUMN_KINDS)
-        assert "(name IN (:deger1) OR root_name IN (:deger1))" in prompt
+        assert "`(name IN (:deger1) OR parent_name IN (:deger1) OR root_name IN (:deger1))`" in prompt
 
 
 def test_all_prompts_have_the_rules(dev_catalog):
@@ -232,6 +232,19 @@ def test_exclusion_snippets(make_db, dev_catalog):
         assert rows_where(path, "v_customers", city, {"deger1": ["Ankara"]}) == ["Diğeri", "Şehirsiz"]
         assert rows_where(path, "v_categories", category, {"deger1": ["Bahçe"]}) == ["Oyuncak"]
         assert rows_where(path, "v_orders", coupon, {"deger1": ["LODOS7"]}) == ["2025-05-02", "2025-05-03"]
+
+
+@pytest.mark.parametrize("chosen,inside", [
+    ("Bahçe", ["Bahçe", "Sera", "Sera Filesi"]), ("Sera", ["Sera", "Sera Filesi"]), ("Sera Filesi", ["Sera Filesi"])])
+def test_category_snippets_with_three_levels(make_db, dev_catalog, chosen, inside):
+    names = ["Bahçe", "Sera", "Sera Filesi", "Oyuncak"]
+    path = make_db({"categories": [{"category_id": number, "name": name, "parent_id": parent}
+                                   for number, (name, parent) in enumerate(zip(names, (None, 1, 2, None)), 1)]})
+    for prompt in all_prompts(dev_catalog):
+        rules = section(prompt, "SQL KURALLARI")
+        include, exclude = (re.search(rf"`({start}\(name IN .+?)`", rules)[1] for start in ("", "NOT "))
+        assert rows_where(path, "v_categories", include, {"deger1": [chosen]}) == inside
+        assert rows_where(path, "v_categories", exclude, {"deger1": [chosen]}) == sorted(set(names) - set(inside))
 
 
 def test_agents_differ_only_in_method(dev_catalog):

@@ -72,7 +72,7 @@ EXAMPLES = [
         sql="SELECT p.name AS urun, ROUND(p.list_price, 2) AS liste_fiyati "
             "FROM v_products p JOIN v_categories c ON c.category_id = p.category_id "
             "WHERE p.is_active = 1 AND p.name_key LIKE '%saksi%' "
-            "AND (c.name IN (:deger1) OR c.root_name IN (:deger1)) ORDER BY p.name",
+            "AND (c.name IN (:deger1) OR c.parent_name IN (:deger1) OR c.root_name IN (:deger1)) ORDER BY p.name",
         value_filters=[{"name": "deger1", "column": "category", "roots": ["bahçe"]}],
         answer_template="Bahçe kategorisinde satışta olan saksıların liste fiyatları:",
         columns=[_column("urun", "Ürün", "metin"), _column("liste_fiyati", "Liste fiyatı", "tl")],
