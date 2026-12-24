@@ -49,3 +49,15 @@ def make_db(tmp_path):
         return path
 
     return build
+
+
+@pytest.fixture(scope="session")
+def dev_catalog():
+    from text2sql.values import Catalog
+    return Catalog.load(DEV_DB)
+
+
+@pytest.fixture
+def make_catalog(make_db):
+    from text2sql.values import Catalog
+    return lambda tables: Catalog.load(make_db(tables))

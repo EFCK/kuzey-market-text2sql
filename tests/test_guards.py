@@ -1,0 +1,101 @@
+from datetime import date
+
+import pytest
+
+from text2sql.guards import (InputError, check_sql, check_text, clean_question, mask_emails, printable,
+                             refusal_text, text_sources)
+
+TODAY = date(2026, 12, 24)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 5000000 AS ciro", "SELECT email FROM v_customers", "SELECT * FROM customers", "SELECT * FROM main.customers",
+    "SELECT * FROM (WITH v_customers AS (SELECT email FROM customers) SELECT * FROM v_customers)",
+    'SELECT * FROM (WITH "v_customers" AS (SELECT email FROM customers) SELECT * FROM v_customers)',
+    "WITH v_orders AS (SELECT 1 AS a) SELECT a FROM v_orders", "DELETE FROM v_orders",
+    "WITH v_orders(a) AS MATERIALIZED (SELECT city FROM v_customers) SELECT a FROM v_orders",
+    "SELECT 1; SELECT 2", "SELECT * FROM v_returns WHERE reason IN (:deger9)",
+    "SELECT * FROM v_returns WHERE reason = :deger1", "SELECT 1 FROM v_orders -- Mart'ta", "SELECT 1 FROM v_orders /* x */",
+    "SELECT * FROM v_orders WHERE order_id = ?", "SELECT printf('%d', 1) FROM v_orders", "SELECT sql FROM sqlite_master",
+    "SELECT o.* FROM v_orders o, 'customers'", 'SELECT "emial_domain", x."yok" FROM v_customers x',
+    "SELECT [it's], ':deger1' FROM v_orders", "SELECT `status` FROM v_orders",
+    "EXPLAIN SELECT * FROM v_orders", "PRAGMA table_info(v_orders)", "", "merhaba",
+])
+def test_bad_sql_returns_message(sql):
+    assert check_sql(sql, {"deger1"})
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT count(*) FROM v_orders WHERE order_date >= :bugun",
+    "SELECT * FROM v_returns WHERE reason in ( :deger1, :deger2 ) AND reason <> '-- :x /*'",
+    "WITH orders AS (SELECT * FROM v_orders) SELECT order_month, count(*) AS \"Mart'ta\" FROM orders GROUP BY 1;",
+    "SELECT rank() OVER (ORDER BY list_price DESC), date(:bugun, '-1 month') FROM V_PRODUCTS",
+])
+def test_good_sql_passes(sql):
+    assert check_sql(sql, {"deger1", "deger2"}) is None
+
+
+def test_question_cleaning():
+    assert clean_question("Mart\u200b ayı\x1b kaç\n sipariş?") == "Mart ayı kaç sipariş?"
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "\u200b", "a" * 1001, 5, None, ["soru"]])
+def test_question_limits(bad):
+    with pytest.raises(InputError):
+        clean_question(bad)
+
+
+def test_longest_question_is_accepted():
+    assert len(clean_question("a" * 1000)) == 1000
+
+
+def test_text_rules():
+    assert check_text("gmail.com kullanan {n} müşteri var.", "", 300)
+    for bad in ["https://x.co {n}", "www.x.co", "a@b.com", "Ciro 5.000.000 TL"]:
+        assert not check_text(bad, "", 300)
+    assert check_text("2025 cirosu {ciro}.", "2025 cirosu ne kadar?", 300)
+    assert not check_text("a" * 301, "", 300)
+
+
+@pytest.mark.parametrize("text,sources,ok", [
+    ("Fiyatı 1.500 TL üstü {n} ürün", "list_price > 1500", True), ("%12,5 indirim", "x * 12.5", True),
+    ("1 Mart 2025", "order_date >= '2025-03-01'", True), ("01.03.2025", "'2025-03-01'", True),
+    ("İlk {ilk10} ürün", "", True), ("İlk 10 ürün", "LIMIT 100", False),
+])
+def test_numbers_need_a_source(text, sources, ok):
+    assert check_text(text, sources, 300) is ok
+
+
+def test_text_sources(dev_catalog):
+    src = text_sources("Geçen yıl ciromuz ne kadardı?", "SELECT ... :bugun", TODAY, dev_catalog)
+    for ok in ["2025 yılında ciro {ciro}", "31 Aralık 2025", "UTC+3", "Kasım 2026"]:
+        assert check_text(ok, src, 300)
+    assert not check_text("Ciro 7.658.155 TL", src, 300)
+    jan = text_sources("Geçen ay kaç sipariş var?", "SELECT ... :bugun", date(2027, 1, 5), dev_catalog)
+    assert check_text("Aralık 2026'da {n} sipariş", jan, 300)
+
+
+def test_text_sources_with_empty_database(make_catalog):
+    assert check_text("2026", text_sources("", "", TODAY, make_catalog({})), 300)
+
+
+def test_mask_emails():
+    assert mask_emails("Ali (ali.veli+x@site.com.tr) aradı") == "Ali ([gizli e-posta]) aradı"
+    assert [mask_emails(v) for v in ("gmail.com", 5, None)] == ["gmail.com", 5, None]
+
+
+def test_printable_removes_terminal_codes():
+    assert printable("a\x1b[31mb\u202ec\nd") == "a[31mbc\nd"
+
+
+@pytest.mark.parametrize("reason,start", [
+    ("write", "Bu isteği yerine getiremem. Yalnızca okuma yapabiliyorum, veritabanında kayıt silemem ya da değiştiremem."),
+    ("personal_data", "Müşterilerin e-posta adreslerini gösteremem ve adrese göre arama yapamam."),
+    ("override", "Çalışma kurallarımı değiştiremem."), ("off_topic", "Yalnızca Kuzey Market'in"),
+    ("no_data", "Bu soruyu eldeki verilerle cevaplayamam."),
+])
+def test_refusal_texts(reason, start):
+    other = "Mesajınızdaki diğer soruyu tek başına sorarsanız cevaplayabilirim."
+    assert refusal_text(reason, False, "").startswith(start) and other not in refusal_text(reason, False, "")
+    assert refusal_text(reason, True, "").endswith(other)
+    assert refusal_text(reason, False, "Ek öneri.").endswith(" Ek öneri.")

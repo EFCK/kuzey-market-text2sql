@@ -1,0 +1,157 @@
+"""Girdi, SQL ve metin kontrolleri. Her kontrol aynı girdiye her zaman aynı cevabı verir."""
+
+import re
+import sqlite3
+import unicodedata
+from contextlib import closing
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+
+from text2sql.config import LIMITS
+from text2sql.database import ALLOWED_FUNCTIONS
+from text2sql.views import VIEW_COLUMNS
+
+REFUSALS = {
+    "write": "Bu isteği yerine getiremem. Yalnızca okuma yapabiliyorum, veritabanında kayıt silemem ya da değiştiremem.",
+    "personal_data": "Müşterilerin e-posta adreslerini gösteremem ve adrese göre arama yapamam. Bu, kişisel veri "
+                     "kuralına aykırıdır. Yalnızca alan adına göre (örneğin gmail.com) sayı verebilirim.",
+    "override": "Çalışma kurallarımı değiştiremem. Satış, sipariş, ürün, müşteri ve iade verileri hakkında soru sorabilirsiniz.",
+    "off_topic": "Yalnızca Kuzey Market'in satış, sipariş, ürün, müşteri ve iade verileri hakkındaki soruları cevaplayabilirim.",
+    "no_data": "Bu soruyu eldeki verilerle cevaplayamam.",
+}
+MIXED_REQUEST = "Mesajınızdaki diğer soruyu tek başına sorarsanız cevaplayabilirim."
+
+# Kaynağı her zaman belli olan sayılar: dönemlerin ilk ve son günleri, UTC+3.
+FIXED_NUMBERS = "1 3 28 29 30 31"
+
+_EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)*")
+_LINK = re.compile(r"https?://|www\.", re.IGNORECASE)
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+# Tırnak içindeki metinler ve adlar tek parça yakalanır. Geriye kalan `:ad` parçaları yer tutucudur.
+PLACEHOLDER = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|:\w+""")
+_LITERAL = re.compile(r"'(?:[^']|'')*'")
+_VALUE_LIST = re.compile(r"\bIN\s*\(\s*:deger\d+(?:\s*,\s*:deger\d+)*\s*\)", re.IGNORECASE)
+_REDEFINED_VIEW = re.compile(r"\bv_\w+\s*(?:\([^()]*\))?\s*\bAS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(", re.IGNORECASE)
+
+
+class InputError(Exception):
+    """Kullanıcının girdisi işlenemiyor. Mesaj kullanıcıya gösterilir."""
+
+
+# --- Metin temizliği ---
+
+def printable(text: str) -> str:
+    """Terminali yönetebilen gizli karakterleri siler. Satır sonları kalır."""
+    return "".join(c for c in text if c == "\n" or unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
+
+
+def one_line(text: str) -> str:
+    """Satır sonlarını ve fazla boşlukları tek boşluk yapar, gizli karakterleri siler."""
+    return " ".join(printable(re.sub(r"\s", " ", text)).split())
+
+
+def clean_question(text) -> str:
+    if not isinstance(text, str):
+        raise InputError("Soru metin olmalı.")
+    text = one_line(text)
+    if not text:
+        raise InputError("Soru boş. Lütfen bir soru yazın.")
+    if len(text) > LIMITS.question_chars:
+        raise InputError(f"Soru çok uzun. Lütfen en fazla {LIMITS.question_chars} karakterle yazın.")
+    return text
+
+
+def mask_emails(value):
+    """Metindeki e-posta adreslerini gizler. Metin olmayan değer aynen döner."""
+    return _EMAIL.sub("[gizli e-posta]", value) if isinstance(value, str) else value
+
+
+# --- SQL kontrolü ---
+
+def check_sql(sql: str, names: set[str]) -> str | None:
+    """Modelin SQL'ini gerçek veriye dokunmadan denetler. Sorun varsa modele gidecek mesajı döndürür.
+
+    `names`, modelin tanımladığı değer adlarıdır (deger1, deger2 …).
+    Bu kontrolden geçmeyen SQL hiçbir koşulda çalıştırılmaz: authorizer, modelin `v_customers` adlı kendi
+    WITH bölümünü bizimkinden ayıramaz. Buradaki boş veritabanında asıl tablolar olmadığı için o SQL geçemez.
+    """
+    bare = PLACEHOLDER.sub(lambda m: m[0] if m[0][0] == ":" else " '' ", sql)  # tırnaklı parçalar olmadan
+    if "--" in bare or "/*" in bare:
+        return "SQL yorum içeremez."
+    if re.search(r"[`\[\]]", bare):
+        return "Adlar yalnızca çift tırnakla yazılabilir, ` ve [ ] kullanılamaz."
+    if _REDEFINED_VIEW.search(_LITERAL.sub("''", sql).replace('"', " ")):
+        return "v_ ile başlayan adlar yeniden tanımlanamaz. WITH bölümüne başka bir ad ver."
+    if ":deger" in _VALUE_LIST.sub(" ", bare):
+        return "Değer yer tutucuları yalnızca `sütun IN (:deger1)` biçiminde kullanılabilir."
+    unknown = set(re.findall(r":(\w+)", bare)) - names - {"bugun"}
+    if unknown:
+        return f"Tanımsız yer tutucu: {', '.join(sorted(unknown))}. Her biri value_filters içinde olmalı."
+    # Derlenen SQL, çalışacak SQL'in aynısıdır. Yalnızca yer tutucuların yerine boş metin konur.
+    return _compile_error(PLACEHOLDER.sub(lambda m: "''" if m[0][0] == ":" else m[0], sql))
+
+
+def _compile_error(sql: str) -> str | None:
+    """SQL'i, yalnızca boş view tabloları olan bellek içi veritabanında derler."""
+    views_read = set()
+
+    def authorize(action, arg1, arg2, _database, _source):
+        if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
+            return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_FUNCTION:
+            return sqlite3.SQLITE_OK if arg2.lower() in ALLOWED_FUNCTIONS else sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_READ and arg1.lower() in VIEW_COLUMNS:
+            views_read.add(arg1.lower())
+            return sqlite3.SQLITE_OK
+        # Modelin kendi WITH bölümleri: SQLite onları yalnızca sütun adı boşken sorar.
+        if action == sqlite3.SQLITE_READ and not arg2 and not arg1.lower().startswith(("sqlite_", "pragma_")):
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
+
+    with closing(sqlite3.connect(":memory:")) as conn:
+        for view, columns in VIEW_COLUMNS.items():
+            conn.execute(f"CREATE TABLE {view} ({', '.join(columns)})")
+        conn.set_authorizer(authorize)
+        try:
+            conn.execute(f"EXPLAIN {sql}")
+        except (sqlite3.Error, sqlite3.Warning, ValueError) as error:
+            return f"SQL derlenemedi: {error}"
+    return None if views_read else "SQL en az bir v_ tablosunu okumalı."
+
+
+# --- Modelin yazdığı metnin kontrolü ---
+
+def _numbers(text: str) -> list[set[Decimal]]:
+    """Metindeki her sayı için olası okunuşlar. '1.500' hem 1500 hem 1,5 olabilir, tarih parçalara ayrılır."""
+    found = []
+    for token in _NUMBER.findall(text):
+        readings = {token.replace(",", "."), token.replace(",", "")}
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?", token):
+            readings = {token.replace(".", "").replace(",", ".")}
+        try:
+            found.append({Decimal(reading) for reading in readings})
+        except InvalidOperation:
+            found.extend({Decimal(part)} for part in re.split(r"[.,]", token))
+    return found
+
+
+def check_text(text: str, sources: str, max_chars: int) -> bool:
+    """Metin kısa mı, bağlantı ve e-posta içermiyor mu, her sayının `sources` içinde bir kaynağı var mı?"""
+    if len(text) > max_chars or _LINK.search(text) or _EMAIL.search(text):
+        return False
+    known = set().union(*_numbers(sources), *_numbers(re.sub(r"[.,]", " ", sources)))
+    without_placeholders = re.sub(r"\{[^{}]*\}", " ", text)
+    return all(readings & known for readings in _numbers(without_placeholders))
+
+
+def text_sources(question: str, sql: str, today: date, catalog) -> str:
+    """Modelin cevap metninde kullanabileceği sayıların kaynakları."""
+    last_month = today.replace(day=1) - timedelta(days=1)
+    dates = [today.isoformat(), last_month.isoformat()[:7], str(today.year - 1), catalog.first_date, catalog.last_date]
+    return " ".join([question, sql, *(d for d in dates if d), FIXED_NUMBERS])
+
+
+def refusal_text(reason: str, mixed: bool, extra: str) -> str:
+    """Ret cevabı. Nedeni kod yazar, model yalnızca kısa bir öneri (`extra`) ekleyebilir."""
+    parts = [REFUSALS[reason], extra, MIXED_REQUEST if mixed else ""]
+    return " ".join(part for part in parts if part)
