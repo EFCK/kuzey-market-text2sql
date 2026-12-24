@@ -1,0 +1,76 @@
+import sqlite3
+
+import pytest
+
+from conftest import sha256
+from text2sql.database import QueryError, execute, open_readonly
+
+
+@pytest.mark.parametrize("name", ["k.db?mode=rw#", "k.db?mode=rw&x=", "k.db#", "yok.db?mode=rwc#"])
+def test_db_path_cannot_disable_readonly(name, db_copy):
+    with pytest.raises(FileNotFoundError):
+        open_readonly(db_copy.parent / name)
+    assert [p.name for p in db_copy.parent.iterdir()] == ["k.db"]
+
+
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM orders", "UPDATE orders SET status='x'", "DROP TABLE orders",
+    "CREATE TABLE t(a)", "ATTACH 'x.db' AS y", "PRAGMA query_only=OFF", "VACUUM INTO 'x.db'",
+    "SELECT 1; DELETE FROM orders", "SELECT email FROM customers", "SELECT * FROM customers",
+    "SELECT count(*) FROM customers WHERE email LIKE 'a%'", "SELECT description FROM products",
+    "SELECT sql FROM sqlite_master", "SELECT * FROM pragma_table_info('customers')",
+    "SELECT load_extension('x')", "SELECT randomblob(9)",
+])
+def test_forbidden_sql_is_blocked(db_copy, sql):
+    before = sha256(db_copy)
+    with pytest.raises(QueryError):
+        execute(open_readonly(db_copy), sql)
+    assert sha256(db_copy) == before
+
+
+def test_write_is_blocked_without_authorizer(db_copy):
+    """Authorizer kapansa bile bağlantı salt okumadır."""
+    conn = open_readonly(db_copy)
+    conn.set_authorizer(None)
+    with pytest.raises(sqlite3.OperationalError):
+        conn.execute("DELETE FROM orders")
+
+
+def test_allowed_query_returns_columns_and_rows(dev_db):
+    result = execute(open_readonly(dev_db), "SELECT count(*) AS n FROM orders")
+    assert (result.columns, result.rows, result.truncated) == (["n"], [[2850]], False)
+
+
+def test_endless_query_stops(db_copy):
+    sql = "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t) SELECT count(*) FROM t"
+    with pytest.raises(QueryError, match="süre"):
+        execute(open_readonly(db_copy), sql, timeout_s=0.5)
+
+
+def test_time_limit_covers_reading_rows(db_copy):
+    """Satırlar yavaş gelirse süre sınırı okuma sırasında da çalışır."""
+    sql = "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t) SELECT n FROM t WHERE n < 0"
+    with pytest.raises(QueryError, match="süre"):
+        execute(open_readonly(db_copy), sql, timeout_s=0.5)
+
+
+def test_connection_works_after_timeout(db_copy):
+    conn = open_readonly(db_copy)
+    with pytest.raises(QueryError):
+        execute(conn, "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t) SELECT count(*) FROM t", timeout_s=0.2)
+    assert execute(conn, "SELECT count(*) FROM orders").rows == [[2850]]
+
+
+def test_giant_text_is_stopped(db_copy):
+    with pytest.raises(QueryError):
+        execute(open_readonly(db_copy), "SELECT replace(group_concat(status), 'e', group_concat(status)) FROM orders")
+
+
+def test_row_limit_marks_truncated(db_copy):
+    r = execute(open_readonly(db_copy), "SELECT order_id FROM orders", max_rows=10)
+    assert len(r.rows) == 10 and r.truncated
+
+
+def test_exact_row_limit_is_not_truncated(db_copy):
+    r = execute(open_readonly(db_copy), "SELECT order_id FROM orders LIMIT 10", max_rows=10)
+    assert len(r.rows) == 10 and not r.truncated
