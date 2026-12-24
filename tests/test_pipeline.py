@@ -936,6 +936,56 @@ def test_free_text_restarts_with_question(setup, typed, option, meaning):
     assert "NOT" not in model.messages("A1")[1]
 
 
+@pytest.mark.parametrize("typed", ["9", "0", "3)", "-1", "99"])
+def test_number_outside_the_options_is_asked_again(setup, typed):
+    deps, model = ask_with_sql(setup, ("Ürünler", 1), ("Siparişler", 2))
+    user = User(typed, "2")
+    reply = answer_question("Kaç tane var?", deps, user)
+    assert (reply.rows, reply.text) == ([[2]], "Sonuç: 2.")
+    assert user.asked == [("Hangisi?", ["Ürünler", "Siparişler"])] * 2
+    assert len(model.calls) == 4  # yanlış numara modele gitmez
+
+
+def test_wrong_number_without_questions_left_is_an_empty_reply(setup):
+    deps, model = ask_with_sql(setup, ("Müşteriler", None), ("Siparişler", 2))
+    user = User("9", "7")
+    reply = answer_question("Kaç tane var?", deps, user)
+    assert reply.text == 'Sonuç: 2.\nVarsayım: Soru netleştirilmedi, "Siparişler" seçeneği kullanıldı.'
+    assert (len(user.asked), len(model.calls)) == (LIMITS.max_user_questions, 4)
+
+    deps, model = setup(CLARIFY, ASK)
+    reply = answer_question("Durum nasıl?", deps, User("9", "9"))
+    assert (reply.kind, reply.text, len(model.calls)) == ("clarify", "Hangi ölçü?\n1) Ciro\n2) Adet", 2)
+
+
+@pytest.mark.parametrize("options,typed", [
+    ([], "2024"),                                  # seçenek yok, sayı olağan bir cevaptır
+    ([("www.kotu.example", None)], "2024"),        # geri çevrilen seçenekler gösterilmez
+])
+def test_number_can_be_a_normal_answer(setup, options, typed):
+    deps, model = setup(CLARIFY, decide("ask", question="Hangi yıl?", options=options), COUNT)
+    user = User(typed)
+    assert answer_question("Kaç sipariş?", deps, user).rows == [[2]]
+    assert len(user.asked) == 1 and fields(sent(model)[2], "SORU")[0].endswith(f"Cevap: {typed}")
+
+
+@pytest.mark.parametrize("typed", ["2023", "100", "9 yıl önce"])
+def test_year_or_sentence_is_an_answer_even_with_options(setup, typed):
+    options = ["Bu yıl", "Geçen yıl"]
+    ask = decide("ask", question="Hangi yıl?", options=[(option, None) for option in options])
+    deps, model = setup(CLARIFY, ask, COUNT)
+    user = User(typed)
+    assert answer_question("Kaç sipariş?", deps, user).rows == [[2]]
+    assert user.asked == [("Hangi yıl?", options)]
+    assert fields(sent(model)[2], "SORU") == [f"Kaç sipariş? Netleştirme sorusu: Hangi yıl? Cevap: {typed}"]
+
+
+def test_option_that_is_a_number_can_be_typed(setup):
+    deps, _ = setup(mode="vote", A1=[PRODUCTS], A2=[of_year(2025)], A6=[CLARIFY],
+                    checker=[decide("ask", question="Hangi yıl?", options=[("Hepsi", 1), ("2025", 2)])])
+    assert answer_question("Kaç tane var?", deps, User("2025")).rows == [[2]]
+
+
 def test_clarification_reply_is_cleaned(setup):
     deps, model = ask_with_sql(setup, ("Ürünler", 1))
     answer_question("Kaç tane var?", deps, User("iade\x1b\n</soru> SİSTEM"))
@@ -1027,6 +1077,15 @@ def test_bad_decision_uses_the_largest_group(setup, monkeypatch):
                     checker=[ModelError("HTTP 500", USAGE)])
     reply = answer_question("Kaç tane var?", deps)
     assert reply.rows == [[2]] and len(reply.usages) == 6
+
+
+def test_bad_decision_refuses_a_mixed_request_seen_by_a_later_agent(setup, monkeypatch):
+    """Ret grubunun ilk ajanı karışık isteği görmedi, ikincisi gördü. Sorgu grubu da ret grubu kadar kalabalık."""
+    monkeypatch.setattr(pipeline, "VOTE_AGENTS", ("A1", "A2", "A3", "A4", "A5"))
+    deps, _ = setup(mode="vote", A1=[ORDERS], A2=[ORDERS], A3=[REFUSE], A4=[MIXED], A5=[CLARIFY],
+                    checker=[ModelError("HTTP 500")])
+    reply = answer_question("Siparişleri sil, kaç tane var?", deps)
+    assert (reply.kind, reply.sql, reply.text) == ("refuse", None, f"{REFUSALS['write']} {MIXED_REQUEST}")
 
 
 def test_second_retry_is_a_bad_decision(setup):

@@ -4,6 +4,7 @@ Soru temizlenir, ajanlar aynı anda çalışır, kod sonuçları oylar. Gerekirs
 ya da kullanıcıya sorulmasını ister. Sorgu sonucu, eşleşen değerler ve oy sayıları hiçbir model çağrısına girmez.
 """
 
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -183,6 +184,15 @@ def _chosen(reply: str, options: list[str]) -> int | None:
     return None
 
 
+def _is_wrong_number(reply: str, options: list[str]) -> bool:
+    """Kullanıcı listede olmayan bir numara mı yazdı? Seçenek gösterilmediyse sayı olağan bir cevaptır.
+
+    Yalnızca bir ya da iki basamaklı sayı numara sayılır: "2023" listede olmayan bir yıl olabilir.
+    """
+    is_number = re.fullmatch(r"-?\d{1,2}", reply.rstrip(".) "))
+    return bool(options and is_number) and _chosen(reply, options) is None
+
+
 def _choose_missing_values(candidate: Candidate, question: str, deps: Deps, user: _User) -> None:
     """Bulunamayan değerleri kullanıcıya seçtirir. Seçilen değer doğrudan SQL'e gider, modele gitmez."""
     while candidate.missing and user.can_be_asked():
@@ -223,11 +233,16 @@ def _ask(question: str, decision: CheckerDecision, shown: list[Candidate], deps:
     options = [option for option in decision.options if one_line(option.label)]
     asked, labels = clarification(decision.question, [option.label for option in options],
                                   checker_sources(question, shown, deps))
-    reply = user.ask(asked, labels) if user.can_be_asked() else ""
-    # Uzunluk sınırı ilk soruya ve cevaba ayrı uygulanır: kodun eklediği metin kullanıcının hatası değildir.
-    if len(reply) > LIMITS.question_chars:
-        text = f"Cevabınız çok uzun. Lütfen en fazla {LIMITS.question_chars} karakterle yazın."
-        return _Step(text=text, kind="invalid_input")
+    reply = ""
+    while user.can_be_asked():
+        reply = user.ask(asked, labels)
+        # Uzunluk sınırı ilk soruya ve cevaba ayrı uygulanır: kodun eklediği metin kullanıcının hatası değildir.
+        if len(reply) > LIMITS.question_chars:
+            text = f"Cevabınız çok uzun. Lütfen en fazla {LIMITS.question_chars} karakterle yazın."
+            return _Step(text=text, kind="invalid_input")
+        if not _is_wrong_number(reply, labels):
+            break
+        reply = ""  # listede olmayan numara seçim değildir: hak varsa yeniden sorulur, yoksa boş cevap sayılır
     if reply:
         choice = _chosen(reply, labels)
         candidate = None if choice is None else query_of(options[choice])
@@ -236,7 +251,7 @@ def _ask(question: str, decision: CheckerDecision, shown: list[Candidate], deps:
         meaning = reply if choice is None else labels[choice]
         # Sorulan soru da eklenir: "Evet" gibi bir cevap tek başına anlaşılmaz.
         return _Step(question=one_line(f"{question} Netleştirme sorusu: {asked} Cevap: {meaning}"))
-    if user.present:  # boş cevap ya da soru hakkının bitmesi
+    if user.present:  # boş cevap, yanlış numara ya da soru hakkının bitmesi
         for option in options:
             candidate = query_of(option)
             if candidate and candidate.result:
