@@ -134,7 +134,7 @@ def _load_catalog(path: Path) -> Catalog:
         return Catalog.load(path)
     except FileNotFoundError as error:
         raise CliError(str(error)) from error
-    except (OSError, sqlite3.Error, QueryError) as error:
+    except (OSError, sqlite3.Error, QueryError, TypeError) as error:  # TypeError: metin yerine ikili veri
         raise CliError(f"Veritabanı okunamadı: {path}\n{error}") from error
 
 

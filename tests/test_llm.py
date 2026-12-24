@@ -7,8 +7,8 @@ import pytest
 from text2sql.answer import ColumnFormat
 from text2sql.config import AGENTS
 from text2sql.examples import EXAMPLES
-from text2sql.llm import (AGENT_SCHEMA, CHECKER_SCHEMA, FINAL_CHECKER_SCHEMA, AnthropicModel, CheckerDecision, ModelError,
-                          Option, OutputError, parse_answer, parse_decision)
+from text2sql.llm import (AGENT_SCHEMA, CHECKER_SCHEMA, FINAL_CHECKER_SCHEMA, MODEL_REFUSED, AnthropicModel, CheckerDecision,
+                          ModelError, Option, OutputError, parse_answer, parse_decision)
 from text2sql.values import ValueFilter
 
 QUERY = next(example.answer for example in EXAMPLES if example.answer["value_filters"])
@@ -187,6 +187,12 @@ def test_unfinished_reply_is_an_error_but_is_billed(stop_reason, error, content)
         FakeApi(api_reply(stop_reason=stop_reason, content=content)).write_sql()
     assert type(caught.value) is error  # yalnızca OutputError düzeltmeye gider
     assert caught.value.usage.cost_usd == pytest.approx(0.006)
+
+
+def test_safety_refusal_has_a_known_message():
+    with pytest.raises(ModelError) as caught:
+        FakeApi(api_reply(stop_reason="refusal", content=[])).write_sql()
+    assert str(caught.value) == MODEL_REFUSED
 
 
 @pytest.mark.parametrize("reply", ["{yarım", '{"type": "query"}', "[]"])

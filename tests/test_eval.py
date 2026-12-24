@@ -27,8 +27,8 @@ from text2sql.config import AGENTS as SPECS, MAX_TOKENS
 from text2sql.database import execute, open_readonly
 from text2sql.examples import EXAMPLES
 from text2sql.guards import REFUSALS, check_sql, refusal_text
-from text2sql.llm import PRICES, ModelError, OutputError
-from text2sql.pipeline import FAILED
+from text2sql.llm import MODEL_REFUSED, PRICES, ModelError, OutputError
+from text2sql.reply import BLOCKED, FAILED
 from text2sql.text import fold
 from text2sql.values import Catalog, ValueFilter, fill
 from text2sql.views import attach_views
@@ -1019,6 +1019,7 @@ def test_markdown_file(scored, tmp_path):
 ITEMS = [("sorgu", "SELECT 1", "Sonuç: 5.", "query"),
          *((reason, None, f"{text} Ek cümle.", "refuse") for reason, text in REFUSALS.items()),
          ("hata", None, FAILED, "failed"),
+         ("güvenlik", None, BLOCKED, "failed"),
          ("yok", None, '"kargo" için kayıtlı bir iade nedeni bulunamadı. Kayıtlı değer yok.', "not_found"),
          ("soru", None, "Hangi ay?\n1) Mayıs\n2) Haziran", "clarify")]
 
@@ -1033,7 +1034,8 @@ MISSING_CITY = agent_answer("query", "SELECT COUNT(*) AS n FROM v_customers WHER
 
 
 @pytest.mark.parametrize("answer,kind", [(ORDERS, "query"), (REFUSE, "refuse"), (CLARIFY, "clarify"),
-                                         (MISSING_CITY, "not_found"), (ModelError("Kesildi", USAGE), "failed")])
+                                         (MISSING_CITY, "not_found"), (ModelError("Kesildi", USAGE), "failed"),
+                                         (ModelError(MODEL_REFUSED, USAGE), "failed")])
 def test_kind_of_agrees_with_the_program(ask, records, answer, kind):
     reply = ask(RecordedModel(records, LiveModel(A1=answer)), NORMAL[0])
     assert kind_of({"sql": reply.sql, "answer": reply.text}) == reply.kind == kind

@@ -15,9 +15,9 @@ from text2sql.config import AGENTS, LIMITS, SINGLE_AGENT, VOTE_AGENTS, AgentSpec
 from text2sql.context import checker_prompt, data_field, question_message
 from text2sql.database import QueryError
 from text2sql.guards import InputError, clean_question, mask_emails, one_line, refusal_text
-from text2sql.llm import CheckerDecision, ModelError, Usage
-from text2sql.reply import (FAILED, Reply, checked_assumption, clarification, clarification_text, make_reply, not_found,
-                            checker_sources)
+from text2sql.llm import MODEL_REFUSED, CheckerDecision, ModelError, Usage
+from text2sql.reply import (BLOCKED, FAILED, Reply, checked_assumption, checker_sources, clarification,
+                            clarification_text, make_reply, not_found)
 from text2sql.text import fold
 from text2sql.voting import Vote, representative, vote
 
@@ -308,7 +308,8 @@ def answer_question(question: str, deps: Deps, ask_user: AskUser | None = None) 
         voted, decision, ambiguous = current.voted, current.decision, current.ambiguous
         if not voted.groups:
             errors = dict.fromkeys(candidate.error for candidate in current.candidates)
-            return Reply("failed", None, None, FAILED, usages, "; ".join(errors))
+            text = BLOCKED if list(errors) == [MODEL_REFUSED] else FAILED
+            return Reply("failed", None, None, text, usages, "; ".join(errors))
         mixed = _has_mixed_request(voted)
         candidate, assumption = voted.winner, None
         if decision and decision.decision == "refuse":

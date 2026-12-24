@@ -163,6 +163,16 @@ def test_assumption_prefix_is_not_doubled(prefix):
     assert text == "1\nVarsayım: Adede göre."
 
 
+@pytest.mark.parametrize("empty", ["-", "…", "2025", "Yok", "yoktur.", "Varsayım: YOK"])
+def test_assumption_that_says_nothing_is_dropped(empty):
+    assert render("{n}", COUNT, result(["n"], (1,)), [empty], "2025") == "1"
+
+
+def test_assumption_that_starts_with_none_is_kept():
+    assert render("{n}", COUNT, result(["n"], (1,)), ["Yok sayılan sipariş yoktur."], "") == \
+        "1\nVarsayım: Yok sayılan sipariş yoktur."
+
+
 def test_pipe_does_not_add_a_column_to_the_list():
     columns = [ColumnFormat("urun", "Ürün | Ad", "metin")]
     text = render("Ürün: {urun}", columns, result(["urun"], ("A|B",), ("C",)), [], "")

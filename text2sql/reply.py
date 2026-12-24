@@ -12,6 +12,8 @@ from text2sql.values import COLUMN_LABELS, ValueFilter
 
 FAILED = ("Bu soruyu cevaplayamadım. Biraz sonra yeniden deneyebilir ya da "
           "soruyu başka sözcüklerle yazabilirsiniz.")
+BLOCKED = ("Yapay zeka hizmeti bu soruyu güvenlik nedeniyle cevaplamadı. Aynı soruyu yeniden göndermek yerine "
+           "başka sözcüklerle yazın.")
 # Modelin metni kontrolden geçmezse yerine yazılan cümleler.
 GENERAL_QUESTION = "Sorunuz birden fazla şekilde anlaşılabilir. Ne öğrenmek istediğinizi daha açık yazar mısınız?"
 OTHER_QUESTIONS = "Satış, sipariş, ürün, müşteri ve iade verileri hakkında başka bir soru sorabilirsiniz."

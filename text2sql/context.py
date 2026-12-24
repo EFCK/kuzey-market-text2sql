@@ -129,7 +129,7 @@ _OUTPUT = """# CEVAP ŞABLONU VE SÜTUNLAR
 - Sonuç birden çok satır olabiliyorsa şablon listenin başlığıdır ve yer tutucu içermez. Listeyi kod yazar.
 - Yer tutucuya Türkçe ek bağlama: "{{adet}}'tir" yerine "{{adet}} sipariş verildi" yaz. Birimi kod ekler, yanına TL ya da % yazma.
 - Sonucu bilmezsin, bu yüzden şablonda hüküm verme. "Yüksek mi?" gibi sorularda kararı SQL verir: `CASE WHEN … THEN 'Evet' ELSE 'Hayır' END`.
-- Soruda dönem varsa şablon onu söyler. Ay ve yılı açık adıyla yaz: "geçen ay" yerine "Eylül 2025". Gün ve hafta dönemlerinde kullanıcının sözünü yaz: "dün", "geçen hafta", "son 30 gün". Tarihi kod ekler.
+- Soruda dönem varsa şablon onu söyler. Ay ve yılı açık adıyla yaz: "geçen ay" yerine ayın adı (örnek: bugün 15 Ekim 2025 ise "Eylül 2025"). Gün ve hafta dönemlerinde kullanıcının sözünü yaz: "dün", "geçen hafta", "son 30 gün". Tarihi kod ekler.
 - Her varsayım, message ve seçenek kısa bir cümledir, en fazla {template_chars} karakterdir. Varsayımın başına "Varsayım:" yazma.
 - Metinlerde bağlantı ve e-posta adresi kullanma. Soruda, SQL'de ya da aşağıdaki tarihlerde geçmeyen bir sayı yazma.
 - Türün kullanmadığı alanlar null, listeler boş olur."""

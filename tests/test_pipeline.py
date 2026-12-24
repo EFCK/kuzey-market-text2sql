@@ -14,9 +14,9 @@ from text2sql import agent, pipeline
 from text2sql.answer import UNKNOWN_ASSUMPTION, ColumnFormat
 from text2sql.config import AGENTS, LIMITS
 from text2sql.guards import MIXED_REQUEST, REFUSALS
-from text2sql.llm import ModelError, OutputError
+from text2sql.llm import MODEL_REFUSED, ModelError, OutputError
 from text2sql.pipeline import Deps, answer_question, run_agent, run_agents, run_panel
-from text2sql.reply import FAILED, GENERAL_QUESTION, OTHER_QUESTIONS
+from text2sql.reply import BLOCKED, FAILED, GENERAL_QUESTION, OTHER_QUESTIONS
 from text2sql.values import Catalog, ValueFilter
 
 TODAY = date(2026, 12, 24)
@@ -222,6 +222,16 @@ def test_model_error_becomes_plain_text(setup, usage):
     assert reply.usages == ([usage] if usage else [])
     assert reply.error == "HTTP 401 authentication_error"
     assert len(model.calls) == 1
+
+
+@pytest.mark.parametrize("errors,text", [
+    ([MODEL_REFUSED] * 3, BLOCKED), ([MODEL_REFUSED, "HTTP 500", MODEL_REFUSED], FAILED)])
+def test_safety_refusal_has_its_own_text(setup, errors, text):
+    """Yeniden denemek bir güvenlik reddini değiştirmez. Başka bir hata da varsa deneme yararlı olabilir."""
+    deps, _ = setup(mode="vote", **{name: [ModelError(error, USAGE)] for name, error in zip(["A1", "A2", "A6"], errors)})
+    reply = answer_question("Kaç sipariş verildi?", deps)
+    assert (reply.kind, reply.sql, reply.text) == ("failed", None, text)
+    assert "sonra" not in BLOCKED and MODEL_REFUSED in reply.error
 
 
 def test_model_error_is_kept_in_candidate(setup):
@@ -759,7 +769,8 @@ def test_batch_ambiguous_gets_result(setup):
     assert reply.sql
 
 
-@pytest.mark.parametrize("note", ["Bkz. www.kotu.example", "Ciro 5.000.000 TL kabul edildi.", "a" * 301, *IN_BRACES])
+@pytest.mark.parametrize("note", ["Bkz. www.kotu.example", "Ciro 5.000.000 TL kabul edildi.", "a" * 301,
+                                  *(f"Yıl {text} alındı." for text in IN_BRACES)])
 def test_unsafe_checker_assumption_is_not_silent(setup, note):
     deps, _ = setup(ORDERS, decide("pick", pick=1, assumption=note), mode="review")
     assert answer_question("Kaç tane var?", deps).text == f"Sonuç: 2.\nVarsayım: {UNKNOWN_ASSUMPTION}"
@@ -795,6 +806,8 @@ NOTED = counting("v_orders", "İptaller de sayıldı.")
     ("vote", {"A1": [ORDERS], "A2": [PRODUCTS], "A6": [RETURNS]}, [decide("pick", pick=1, assumption="Varsayım: Varsayım:")]),
     ("single", {"A1": [CLARIFY, counting("v_orders", " ", "Varsayım: varsayım:")]}, [RETRY]),
     ("single", {"A1": [CLARIFY, counting("v_orders", "Bkz. www.kotu.example")]}, [RETRY]),
+    ("single", {"A1": [CLARIFY, counting("v_orders", "-", "Yok", "Varsayım: YOKTUR.")]}, [RETRY]),
+    ("vote", {"A1": [ORDERS], "A2": [PRODUCTS], "A6": [RETURNS]}, [decide("pick", pick=1, assumption="Yok.")]),
 ])
 def test_ambiguity_is_never_silent(setup, mode, agents, checker):
     deps, _ = setup(mode=mode, checker=checker, **agents)
@@ -998,8 +1011,8 @@ def test_wrong_number_without_questions_left_is_an_empty_reply(setup):
 
 
 @pytest.mark.parametrize("options,typed", [
-    ([], "2024"),                                  # seçenek yok, sayı olağan bir cevaptır
-    ([("www.kotu.example", None)], "2024"),        # geri çevrilen seçenekler gösterilmez
+    ([], "5"),                             # seçenek yok, sayı olağan bir cevaptır
+    ([("www.kotu.example", None)], "5"),   # geri çevrilen seçenekler gösterilmez
 ])
 def test_number_can_be_a_normal_answer(setup, options, typed):
     deps, model = setup(CLARIFY, decide("ask", question="Hangi yıl?", options=options), COUNT)

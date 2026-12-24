@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from text2sql.agent import Candidate
+from text2sql.answer import clean_note
 from text2sql.database import QueryResult
 
 TOLERANCE = 0.01 + 1e-6  # fazlalık, ikilik sayı hatası içindir: 0.31 - 0.30 tam 0.01 çıkmaz
@@ -97,7 +98,7 @@ class Vote:
 def representative(group: list[Candidate]) -> Candidate:
     """Karışık istek gören, yoksa varsayım yazan, yoksa ilk ajan. Böylece fark edilen şey kaybolmaz."""
     def noticed(candidate: Candidate) -> tuple[bool, bool]:
-        return candidate.answer.mixed_request, any(text.strip() for text in candidate.answer.assumptions)
+        return candidate.answer.mixed_request, any(map(clean_note, candidate.answer.assumptions))
 
     return max(group, key=noticed)  # eşitlikte max ilk ajanı verir
 

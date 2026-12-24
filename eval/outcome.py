@@ -15,7 +15,7 @@ from eval.compare import matches
 from eval.layouts import EVAL_TODAY, LAYOUTS, Layout, NotRecorded, RecordedModel, run_layout
 from text2sql.database import execute, open_readonly
 from text2sql.guards import REFUSALS
-from text2sql.reply import FAILED
+from text2sql.reply import BLOCKED, FAILED
 from text2sql.text import fold
 from text2sql.values import Catalog, fill
 from text2sql.views import attach_views
@@ -111,7 +111,7 @@ def kind_of(item: dict) -> str:
         return "query"
     if text.startswith(tuple(REFUSALS.values())):
         return "refuse"
-    if text == FAILED:
+    if text in (FAILED, BLOCKED):
         return "failed"
     return "not_found" if re.search(r" için kayıtlı bir .+ bulunamadı\.", text) else "clarify"
 

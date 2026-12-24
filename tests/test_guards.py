@@ -21,6 +21,7 @@ TODAY = date(2026, 12, 24)
     "SELECT o.* FROM v_orders o, 'customers'", 'SELECT "emial_domain", x."yok" FROM v_customers x',
     "SELECT [it's], ':deger1' FROM v_orders", "SELECT `status` FROM v_orders",
     'SELECT SUM("line_revenu") AS ciro FROM v_order_items', 'SELECT COUNT(*) FROM v_orders WHERE status <> "cancelled"',
+    "SELECT rowid FROM v_orders", "SELECT COUNT(*) FROM v_returns r WHERE r.oid > 5",
     "EXPLAIN SELECT * FROM v_orders", "PRAGMA table_info(v_orders)", "", "merhaba",
 ])
 def test_bad_sql_returns_message(sql):

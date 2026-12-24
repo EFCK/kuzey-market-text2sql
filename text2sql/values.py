@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from text2sql.database import execute, open_readonly
-from text2sql.guards import PLACEHOLDER, one_line
+from text2sql.guards import PLACEHOLDER, mask_emails, one_line
 from text2sql.text import fold, quote
 from text2sql.views import attach_views, build_views
 
@@ -61,7 +61,7 @@ class Catalog:
             first, last = rows("SELECT MIN(order_date), MAX(order_date) FROM v_orders")[0]
             years = rows("SELECT substr(order_date, 1, 4), COUNT(*) FROM v_orders "
                          "WHERE order_date IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 DESC LIMIT 1")
-        samples = {column: [one_line(v) for v in found if len(v) <= SAMPLE_CHARS][:SAMPLE_COUNT]
+        samples = {column: [mask_emails(one_line(v)) for v in found if len(v) <= SAMPLE_CHARS][:SAMPLE_COUNT]
                    for column, found in values.items()}
         return cls(values, samples, first, last, int(years[0][0]) if years else None, views)
 

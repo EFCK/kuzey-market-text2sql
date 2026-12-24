@@ -18,6 +18,8 @@ from text2sql.values import COLUMN_LABELS, ValueFilter
 
 # Güvenlik sınıflandırıcısı isteği geri çevirirse API aynı isteği başka bir modelle dener.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# O da geri çevirirse teknik neden budur. Kullanıcıya "sonra yeniden deneyin" denmez (reply.BLOCKED).
+MODEL_REFUSED = "Güvenlik nedeniyle cevap verilmedi (refusal)."
 
 # Dolar / 1 milyon token: girdi, cevap, önbellekten okuma.
 # Kaynak: platform.claude.com/docs/en/about-claude/pricing (24 Aralık 2026).
@@ -198,6 +200,8 @@ class AnthropicModel:
         # Ret, yarım kalan ya da şemaya uymayan cevap da HTTP 200 ile gelir. İçeriği okunmaz.
         if response.stop_reason == "schema_enforcement_failed":
             raise OutputError("Cevap JSON şemasına uymadı (schema_enforcement_failed).", usage)
+        if response.stop_reason == "refusal":
+            raise ModelError(MODEL_REFUSED, usage)
         if response.stop_reason != "end_turn":
             raise ModelError(f"Model cevabı tamamlanmadı: {response.stop_reason}", usage)
         texts = [block.text for block in response.content if block.type == "text"]

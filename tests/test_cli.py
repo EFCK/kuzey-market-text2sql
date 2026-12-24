@@ -434,6 +434,12 @@ def test_unreadable_database_exits_with_message(name, tmp_path, capsys):
     assert not (tmp_path / "yok.db").exists()
 
 
+def test_binary_city_exits_with_message(make_db, capsys):
+    path = make_db({"customers": [{"city": b"\xff"}]})
+    assert cli.main(["--db", str(path), "--question", QUESTION], FakeModel([])) == 2
+    assert "Veritabanı okunamadı" in capsys.readouterr().err
+
+
 def test_missing_credentials_exit_before_any_work(tmp_path, capsys):
     # Veritabanı da yok: önce kimlik bilgisine bakıldığı böyle görülür.
     assert cli.main(["--db", str(tmp_path / "yok.db"), "--question", QUESTION]) == 2

@@ -8,6 +8,7 @@ from datetime import date
 from text2sql.config import LIMITS
 from text2sql.database import QueryResult
 from text2sql.guards import SLOT, check_text, mask_emails, one_line
+from text2sql.text import fold
 
 NOT_FOUND = "Bu koşula uyan kayıt bulunamadı."
 UNKNOWN_ASSUMPTION = "Soru birden fazla şekilde yorumlanabilir. Kullanılan yorum `sql` alanındaki sorgudadır."
@@ -15,6 +16,7 @@ UNKNOWN_ASSUMPTION = "Soru birden fazla şekilde yorumlanabilir. Kullanılan yor
 _MONTHS = "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık".split()
 _TURKISH_SEPARATORS = str.maketrans(",.", ".,")  # 1,234.5 -> 1.234,5
 _PREFIX = re.compile(r"^(?:varsay[ıiİI]m:\s*)+", re.IGNORECASE)
+_NOTHING = re.compile(r"[\W\d_]*(?:yok(?:tur)?[\W\d_]*)?")  # harf içermeyen ya da yalnızca "yok" diyen metin
 _NAME_CHARS = 60  # başlık olarak gösterilen SQL sütun adının en fazla uzunluğu
 
 
@@ -128,8 +130,9 @@ def _body(template: str, columns: list[ColumnFormat], result: QueryResult, sourc
 
 
 def clean_note(text: str) -> str:
-    """Tek satır yapar. Baştaki "Varsayım:" silinir, onu kod ekler."""
-    return _PREFIX.sub("", one_line(text)).strip()
+    """Tek satır yapar. Baştaki "Varsayım:" silinir, onu kod ekler. "-" ya da "Yok" gibi bir metin boş sayılır."""
+    text = _PREFIX.sub("", one_line(text)).strip()
+    return "" if _NOTHING.fullmatch(fold(text)) else text
 
 
 def render(template: str, columns: list[ColumnFormat], result: QueryResult,

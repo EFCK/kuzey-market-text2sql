@@ -140,7 +140,8 @@ def _compile_error(sql: str) -> str | None:
     with closing(sqlite3.connect(":memory:")) as conn:
         conn.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)  # database.open_readonly ile aynı
         for view, columns in VIEW_COLUMNS.items():
-            conn.execute(f"CREATE TABLE {view} ({', '.join(columns)})")
+            # View'larda rowid yoktur. Buradaki tablolarda da olmasın ki onu kullanan SQL burada durdurulsun.
+            conn.execute(f"CREATE TABLE {view} ({', '.join(columns)}, PRIMARY KEY ({columns[0]})) WITHOUT ROWID")
         conn.set_authorizer(authorize)
         try:
             conn.execute(f"EXPLAIN {sql}")

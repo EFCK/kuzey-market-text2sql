@@ -176,7 +176,7 @@ def test_prompt_states_formats_and_limits(dev_catalog):
 def test_period_names_in_the_prompt_pass_the_text_check(dev_catalog):
     rule = line_with(section(agent_prompt(dev_catalog, "direct", TODAY), "CEVAP ŞABLONU"), "dönem varsa")
     month_rule, day_rule = rule.split("Gün ve hafta")
-    assert '"geçen ay" yerine "Eylül 2025"' in month_rule
+    assert '"geçen ay" yerine ayın adı' in month_rule and '(örnek: bugün 15 Ekim 2025 ise "Eylül 2025")' in month_rule
 
     def accepted(question, template):
         return check_text(template, text_sources(question, ":bugun", TODAY, dev_catalog), LIMITS.template_chars, {"n"})

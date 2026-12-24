@@ -134,7 +134,7 @@ def test_winner_states_assumption():
 
 
 def test_blank_assumption_is_not_an_assumption():
-    assert representative([found("A1", 7), found("A2", 7, " ")]).agent_id == "A1"
+    assert representative([found("A1", 7), found("A2", 7, " ", "-", "Yok")]).agent_id == "A1"
 
 
 def test_missing_value_majority():
