@@ -17,3 +17,24 @@ class Limits:
 
 
 LIMITS = Limits()
+
+OPUS = "claude-opus-5-6"
+SONNET = "claude-sonnet-5-6"
+CHECKER_MODEL = OPUS
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    id: str
+    model: str
+    method: str  # direct, divide ya da plan (context.METHODS)
+
+
+AGENTS: dict[str, AgentSpec] = {spec.id: spec for spec in (
+    AgentSpec("A1", OPUS, "direct"),
+    AgentSpec("A2", OPUS, "divide"),
+    AgentSpec("A3", OPUS, "plan"),
+    AgentSpec("A4", SONNET, "direct"),
+    AgentSpec("A5", SONNET, "divide"),
+    AgentSpec("A6", SONNET, "plan"),
+)}
