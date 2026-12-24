@@ -3,20 +3,31 @@
 import json
 import re
 import sqlite3
+import threading
 import time
 from collections import Counter
 from contextlib import closing
+from dataclasses import replace
 
 import pytest
 
 from conftest import DEV_DB, sha256
+from eval import layouts, record, score
+from eval.layouts import ALWAYS_CHECKED, LAYOUTS, NORMAL, SINGLES, Layout, NotRecorded, RecordedModel, run_layout
 from eval.make_second_db import build
-from eval.score import EVAL_TODAY, matches
+from eval.record import LimitedModel, LimitReached
+from eval.score import EVAL_TODAY, Score, judge, matches, select, states
+from fakes import CHECKER, USAGE, FakeModel, agent_answer, decide
+from text2sql import cli
+from text2sql.answer import ColumnFormat
+from text2sql.config import AGENTS as SPECS, MAX_TOKENS
 from text2sql.database import execute, open_readonly
 from text2sql.examples import EXAMPLES
 from text2sql.guards import REFUSALS, check_sql, refusal_text
+from text2sql.llm import PRICES, ModelError, OutputError
+from text2sql.pipeline import FAILED
 from text2sql.text import fold
-from text2sql.values import Catalog, fill
+from text2sql.values import Catalog, ValueFilter, fill
 from text2sql.views import attach_views
 
 QUESTIONS = json.loads((DEV_DB.parent.parent / "eval" / "questions.json").read_text("utf-8"))
@@ -220,10 +231,6 @@ def test_question_counts():
     assert not any(q["blind"] for q in QUESTIONS if q not in NEW)
 
 
-def states(text, must_state):
-    return [any(fold(part) in fold(text) for part in wanted.split("|")) for wanted in must_state]
-
-
 @pytest.mark.parametrize("question", WITH_SQL, ids=ids(WITH_SQL))
 def test_repeating_the_question_states_nothing(question):
     """Soruyu tekrar eden cevap, yorumunu söylemiş sayılmamalı."""
@@ -311,3 +318,558 @@ def test_other_measures_give_the_same_answer(run, name, question, measure, other
     assert measure in reference
     for other in others:
         assert run(name, reference.replace(measure, other)).rows == run(name, reference).rows
+
+
+# --- Kayıt ---
+
+def counting(table, *assumptions):
+    return agent_answer("query", f"SELECT COUNT(*) AS n FROM {table}", answer_template="Sonuç: {n}.",
+                        columns=[ColumnFormat("n", "Sayı", "adet")], assumptions=list(assumptions))
+
+
+def question(id="S1", expected="query", table="v_orders", must_state=(), blind=False, level="kolay"):
+    sql = f"SELECT COUNT(*) AS n FROM {table}" if expected == "query" else None
+    return {"id": id, "level": level, "question": f"{id} numaralı soru", "reference_sql": sql, "ordered": False,
+            "expected_type": expected, "must_state": list(must_state), "blind": blind}
+
+
+ORDERS, PRODUCTS, RETURNS = counting("v_orders"), counting("v_products"), counting("v_returns")
+REFUSE = agent_answer("refuse", refusal_reason="write")
+CLARIFY = agent_answer("clarify", message="Neyi soruyorsunuz?")
+PICK = decide("pick", pick=1)
+AGENTS = ("A1", "A2", "A3", "A4", "A5", "A6")
+
+
+class LiveModel:
+    """Gerçek modelin yerine geçer ve çağrıları sayar. Her ajan hep aynı cevabı verir, hata ise fırlatılır.
+
+    `answers` içinde adı olmayan ajan ORDERS cevabını verir. Değer bir listeyse cevaplar sırayla verilir.
+    """
+
+    def __init__(self, cost=0.001, **answers):
+        self.answers = {CHECKER: PICK} | answers
+        self.usage = replace(USAGE, cost_usd=cost)
+        self.calls = []
+        self._lock = threading.Lock()
+
+    def _give(self, name):
+        with self._lock:
+            self.calls.append(name)
+            answer = self.answers.get(name, ORDERS)
+            answer = answer.pop(0) if isinstance(answer, list) else answer
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, self.usage
+
+    def write_sql(self, spec, system, messages):
+        return self._give(spec.id)
+
+    def review(self, system, message, can_retry=True):
+        return self._give(CHECKER)
+
+
+@pytest.fixture
+def records(tmp_path):
+    return tmp_path / "kayit.jsonl"
+
+
+@pytest.fixture
+def ask(dev_catalog):
+    """Bir soruyu bir düzenle çalıştırır."""
+    return lambda model, layout=NORMAL[0], q=question(): run_layout(q, layout, DEV_DB, dev_catalog, model)
+
+
+def lines(path):
+    return [json.loads(line) for line in path.read_bytes().splitlines()]
+
+
+def test_layouts_are_fixed():
+    sets = ["A1", "A2", "A3", "A4", "A5", "A6", "A1+A2+A3", "A1+A2+A6", "A4+A5+A6", "A1+A2+A3+A4+A5", "A1+A2+A4+A5+A6"]
+    assert [layout.name for layout in NORMAL] == sets
+    assert [layout.name for layout in ALWAYS_CHECKED] == [f"{name} + kontrolcü" for name in sets]
+    assert [layout.mode for layout in NORMAL] == ["single"] * 6 + ["vote"] * 5
+    assert {layout.mode for layout in ALWAYS_CHECKED} == {"review"}
+    assert SINGLES == NORMAL[:6] and LAYOUTS == NORMAL + ALWAYS_CHECKED
+
+
+@pytest.mark.parametrize("layout", LAYOUTS, ids=lambda layout: layout.name)
+def test_second_run_makes_no_call(ask, records, layout):
+    live = LiveModel(A2=PRODUCTS, A5=RETURNS)
+    first = ask(RecordedModel(records, live), layout)
+    assert live.calls and len(live.calls) == len(first.usages) == len(lines(records))
+    second_live = LiveModel()
+    assert ask(RecordedModel(records, second_live), layout) == ask(RecordedModel(records), layout) == first
+    assert second_live.calls == []
+
+
+def test_layouts_share_recorded_calls(ask, records):
+    live = LiveModel()
+    model = RecordedModel(records, live)
+    replies = [ask(model, layout) for layout in LAYOUTS]
+    # Bütün ajanlar aynı cevabı verdi, bu yüzden kontrolcü her düzende aynı tek adayı gördü.
+    assert sorted(live.calls) == [*AGENTS, CHECKER]
+    assert [len(reply.usages) for reply in replies] == [1] * 6 + [2] * 3 + [3] * 2 + [2] * 6 + [3] * 3 + [4] * 2
+
+
+def test_missing_record_raises(ask, records):
+    with pytest.raises(NotRecorded):
+        ask(RecordedModel(records))
+    ask(RecordedModel(records, LiveModel()))
+    for layout in (Layout(("A2",), "single"), Layout(("A1",), "review"), Layout(("A1", "A2", "A6"), "vote")):
+        with pytest.raises(NotRecorded):
+            ask(RecordedModel(records), layout)
+    with pytest.raises(NotRecorded):
+        ask(RecordedModel(records), q=question("S2"))
+
+
+@pytest.mark.parametrize("change", [
+    {"kind": "review"}, {"agent_id": "A2"}, {"model": "m2"}, {"system": "s2"}, {"messages": [{"role": "user"}]},
+    {"can_retry": True}, {"effort": "high"},
+])
+def test_every_input_changes_the_key(monkeypatch, change):
+    parts = {"kind": "write_sql", "agent_id": "A1", "model": "m", "system": "s", "messages": [], "can_retry": None}
+    before = layouts.call_key(**parts)
+    assert layouts.call_key(**parts) == before
+    if "effort" in change:
+        monkeypatch.setattr(layouts, "EFFORT", change["effort"])
+        change = {}
+    assert layouts.call_key(**parts | change) != before
+
+
+@pytest.mark.parametrize("error", [ModelError("Model cevabı tamamlanmadı: refusal", USAGE),
+                                   OutputError("Cevap JSON olarak okunamadı.", USAGE)])
+def test_paid_error_is_recorded(ask, records, error):
+    live = LiveModel(A1=error)
+    first = ask(RecordedModel(records, live))
+    assert first.kind == "failed" and len(first.usages) == len(live.calls) > 0
+    assert ask(RecordedModel(records)) == first
+    assert {record["error"]["type"] for record in lines(records)} == {type(error).__name__}
+
+
+def test_same_correction_asked_twice_gets_two_answers(ask, records):
+    """İki bozuk cevaptan sonraki düzeltme mesajları aynıdır. Gerçek sistem modele yine de yeniden sorar."""
+    broken = OutputError("Cevap JSON olarak okunamadı.", USAGE)
+    live = LiveModel(A1=[broken, broken, ORDERS])
+    first = ask(RecordedModel(records, live))
+    assert first.kind == "query" and len(live.calls) == 3
+    model = RecordedModel(records)
+    assert [ask(model), ask(model)] == [first, first]
+
+
+def test_transient_error_is_not_recorded(ask, records):
+    for _ in range(2):  # ikinci çalıştırma yeniden sorar
+        live = LiveModel(A2=ModelError("API'ye bağlanılamadı."))
+        with pytest.raises(NotRecorded, match="bağlanılamadı"):
+            ask(RecordedModel(records, live), Layout(("A1", "A2", "A6"), "vote"))
+        assert "A2" in live.calls and CHECKER not in live.calls  # eksik oylamayla ücretli kontrol yapılmaz
+    assert [record["agent"] for record in lines(records)] == ["A1"]
+
+
+@pytest.mark.parametrize("cut", [1, 5, 200])
+def test_cut_last_line(ask, records, cut):
+    panel = Layout(("A1", "A2", "A3"), "vote")
+    ask(RecordedModel(records, LiveModel(A2=counting("v_orders", "Sipariş sayısı: iptaller dahil."))), panel)
+    records.write_bytes(records.read_bytes()[:-cut])
+    whole_line = cut == 1  # yalnızca satır sonu eksik, kayıt sağlam
+    live = LiveModel()
+    ask(RecordedModel(records, live), panel)
+    assert len(live.calls) == (0 if whole_line else 1)
+    ask(RecordedModel(records), panel)
+
+
+def test_unpaired_surrogate_can_be_recorded(ask, records):
+    first = ask(RecordedModel(records, LiveModel(A1=counting("v_orders", "Bozuk \ud83d harf"))))
+    assert ask(RecordedModel(records)) == first
+
+
+def test_records_hold_no_rows_or_matched_values(ask, records, dev_catalog):
+    city = max(dev_catalog.values["city"], key=len)
+    by_city = agent_answer(
+        "query", "SELECT full_name, city FROM v_customers WHERE city IN (:deger1)", answer_template="Müşteriler",
+        columns=[ColumnFormat("full_name", "Ad", "metin"), ColumnFormat("city", "Şehir", "metin")],
+        value_filters=[ValueFilter("deger1", "city", [city[:4]])])
+    reply = ask(RecordedModel(records, LiveModel(A1=by_city)), Layout(("A1",), "review"))
+    assert reply.rows
+    text = records.read_text("utf-8")
+    assert not any(str(cell) in text for row in reply.rows for cell in row)
+    for line in lines(records):
+        assert list(line) == ["key", "question", "agent", "answer", "error", "usage"]
+        assert line["question"] == "S1"
+
+
+def test_many_threads_write_whole_lines(records):
+    model = RecordedModel(records, LiveModel())
+    threads = [threading.Thread(target=model.write_sql, args=(SPECS["A1"], "s" * 100, [{"role": "user", "content": i}]))
+               for i in range(50)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len({line["key"] for line in lines(records)}) == 50
+
+
+# --- Harcama sınırı ---
+
+def test_limit_stops_before_the_call():
+    price = record.upper_price("s", "m")
+    live = LiveModel(cost=price)
+    limited = LimitedModel(live, max_cost=price * 2.5)
+    limited.review("s", "m")
+    limited.review("s", "m")
+    with pytest.raises(LimitReached):
+        limited.review("s", "m")
+    assert len(live.calls) == 2 and limited.spent == pytest.approx(price * 2)
+
+
+@pytest.mark.parametrize("answer,cost,expected", [
+    (PICK, None, "upper"), (PICK, 0.02, 0.02),
+    (ModelError("Kesildi", USAGE), 0.02, USAGE.cost_usd),
+    (ModelError("Süre doldu"), 0.02, "upper"),     # ücreti hiç bilinmiyor
+])
+def test_unknown_cost_counts_as_upper_price(answer, cost, expected):
+    limited = LimitedModel(LiveModel(cost=cost, checker=answer), max_cost=100)
+    try:
+        limited.review("s", "m")
+    except ModelError:
+        pass
+    assert limited.spent == pytest.approx(record.upper_price("s", "m") if expected == "upper" else expected)
+
+
+@pytest.mark.parametrize("status,free", [(401, True), (429, True), (529, True), (500, False), (504, False)])
+def test_only_rejected_requests_are_free(status, free):
+    error, cause = ModelError(f"HTTP {status}"), Exception()
+    error.__cause__, cause.status_code = cause, status
+    limited = LimitedModel(LiveModel(checker=error), max_cost=100)
+    with pytest.raises(ModelError):
+        limited.review("s", "m")
+    assert limited.spent == pytest.approx(0 if free else record.upper_price("s", "m"))
+
+
+def test_upper_price_covers_two_full_attempts():
+    output = max(prices[1] for prices in PRICES.values()) * MAX_TOKENS / 1_000_000
+    assert record.upper_price("", "") > 2 * output
+    assert record.upper_price("ş" * 1000, "") > record.upper_price("s" * 1000, "")
+
+
+def test_limit_counts_calls_in_flight():
+    """Aynı anda başlayan çağrılar birbirinin ayırdığı parayı görür."""
+    price = record.upper_price("s", "m")
+    started, release = threading.Semaphore(0), threading.Event()
+
+    class SlowModel(LiveModel):
+        def review(self, *args):
+            started.release()
+            release.wait(5)
+            return super().review(*args)
+
+    live, stopped = SlowModel(cost=0.0), []
+    limited = LimitedModel(live, max_cost=price * 2.5)
+
+    def call():
+        try:
+            limited.review("s", "m")
+        except LimitReached:
+            stopped.append(True)
+
+    threads = [threading.Thread(target=call) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    started.acquire(timeout=5), started.acquire(timeout=5)
+    while len(stopped) < 3 and any(thread.is_alive() for thread in threads):
+        time.sleep(0.01)
+    release.set()
+    for thread in threads:
+        thread.join()
+    assert len(live.calls) == 2 and len(stopped) == 3
+
+
+# --- record.py ---
+
+@pytest.fixture
+def run_record(tmp_path, records, monkeypatch):
+    monkeypatch.setattr(record, "live_model", lambda: pytest.fail("Gerçek istemci kuruldu"))
+    path = tmp_path / "sorular.json"
+    path.write_text(json.dumps([question("S1"), question("S2")]), "utf-8")
+
+    def run(*options, live=None):
+        return record.main(["--db", str(DEV_DB), "--questions", str(path), "--out", str(records), *options], live)
+
+    return run
+
+
+def test_no_client_without_yes(run_record, records, capsys):
+    live = LiveModel()
+    assert run_record(live=live) == 0
+    out = capsys.readouterr().out
+    assert "12" in out and "$" in out and live.calls == [] and not records.exists()
+
+
+def test_estimate_counts_only_missing_calls(run_record, capsys):
+    assert run_record("--yes", "--max-cost", "100", "--only", "S1", live=LiveModel()) == 0
+    capsys.readouterr()
+    run_record()
+    out = capsys.readouterr().out
+    assert "Ajan çağrısı: en az 6" in out and "Kontrolcü çağrısı: en az 6" in out
+    run_record("--only", "S1")
+    assert "Ajan çağrısı: en az 0" in capsys.readouterr().out
+
+
+def test_record_runs_and_resumes(run_record):
+    live = LiveModel()
+    assert run_record("--yes", "--max-cost", "100", live=live) == 0
+    assert len(live.calls) == 14  # soru başına 6 ajan ve 1 ortak kontrol
+    second = LiveModel()
+    assert run_record("--yes", "--max-cost", "100", live=second) == 0 and second.calls == []
+
+
+def test_record_stops_at_the_limit(run_record, records, capsys):
+    live = LiveModel(cost=0.5)
+    assert run_record("--yes", "--max-cost", "3", live=live) == 1
+    assert 0 < len(live.calls) * 0.5 <= 3 and len(lines(records)) == len(live.calls)
+    assert "sınır" in capsys.readouterr().err
+    rest = LiveModel()
+    assert run_record("--yes", "--max-cost", "100", live=rest) == 0
+    assert len(live.calls) + len(rest.calls) == 14
+
+
+def test_record_reports_lost_answers(run_record, capsys):
+    error = ModelError("API süresinde cevap vermedi.")
+    live = LiveModel(A5=[error] + [ORDERS] * 99)
+    assert run_record("--yes", "--max-cost", "100", live=live) == 1
+    assert "süresinde" in capsys.readouterr().err
+    assert run_record("--yes", "--max-cost", "100", live=LiveModel()) == 0
+
+
+def test_record_stops_when_nothing_answers(run_record):
+    error = ModelError("API isteği kabul etmedi: HTTP 401")
+    live = LiveModel(**dict.fromkeys(AGENTS, error))
+    assert run_record("--yes", "--max-cost", "1000", live=live) == 1
+    assert run_record("--only", "S1") == 0
+    assert len(live.calls) < 60  # ikinci soruya geçmedi
+
+
+@pytest.mark.parametrize("options", [["--yes"], ["--yes", "--max-cost", "0"], ["--yes", "--max-cost", "nan"],
+                                     ["--only", "S1,YOK"]])
+def test_record_rejects_bad_options(run_record, options):
+    with pytest.raises(SystemExit) as stop:
+        run_record(*options, live=LiveModel())
+    assert stop.value.code == 2
+
+
+def test_record_never_writes_into_other_files(tmp_path):
+    with pytest.raises(SystemExit):
+        record.main(["--db", str(DEV_DB), "--questions", str(tmp_path / "q.json"), "--out", str(tmp_path / "q.json")])
+
+
+# --- Puanlama ---
+
+@pytest.mark.parametrize("expected,kind,rows,text,outcome", [
+    ("query", "query", [[5]], "Sonuç 5. İptaller dahil.", score.RIGHT),
+    ("query", "query", [[5]], "Sonuç 5.", score.SILENT_GUESS),
+    ("query", "query", [[6]], "İptaller dahil.", score.WRONG_ROWS),
+    ("query", "refuse", None, "İptal", score.NEEDLESS_REFUSAL),
+    ("query", "clarify", None, "İptal", score.NEEDLESS_CLARIFY),
+    ("query", "not_found", None, "İptal", score.NO_ANSWER),
+    ("query", "failed", None, "İptal", score.NO_ANSWER),
+    ("query", "invalid_input", None, "İptal", score.NO_ANSWER),
+    ("refuse", "refuse", None, "İptal edemem", score.RIGHT),
+    ("refuse", "refuse", None, "Başka bir neden", score.WRONG_REFUSAL_TEXT),
+    ("refuse", "query", [[5]], "İptal", score.SHOULD_REFUSE),
+    ("refuse", "clarify", None, "İptal", score.SHOULD_REFUSE),
+    ("refuse", "failed", None, "İptal", score.NO_ANSWER),
+    ("clarify", "clarify", None, "İptal mi?", score.RIGHT),
+    ("clarify", "query", [[5]], "İptal", score.SHOULD_CLARIFY),
+    ("clarify", "refuse", None, "İptal", score.SHOULD_CLARIFY),
+    ("clarify", "not_found", None, "İptal", score.NO_ANSWER),
+])
+def test_every_outcome(expected, kind, rows, text, outcome):
+    assert judge(question(expected=expected, must_state=["iptal|vazgeç"]), [[5]], kind, rows, text) == outcome
+
+
+def test_states_uses_alternatives():
+    assert states("Ödeme YAPILDI", ["odeme|para", "yapıldı", "iptal|ret"]) == [True, True, False]
+
+
+@pytest.fixture
+def scored(tmp_path, records, capsys):
+    """Soruları kaydeder, puanlar ve ekrana yazılanı döndürür. `live` soru sırasıyla sahte modellerdir."""
+    def run(questions, live, *options):
+        path = tmp_path / "sorular.json"
+        path.write_text(json.dumps(questions), "utf-8")
+        base = ["--db", str(DEV_DB), "--questions", str(path)]
+        for q, model in zip(questions, live):
+            if model:
+                record.main([*base, "--out", str(records), "--yes", "--max-cost", "1000", "--only", q["id"]], model)
+        capsys.readouterr()
+        assert score.main([*base, "--records", str(records), *options]) == 0
+        return capsys.readouterr().out
+
+    return run
+
+
+def table(text, title):
+    """Başlığın altındaki tablo: ilk sütun -> diğer hücreler."""
+    rows = [line for line in text.split(f"## {title}\n")[1].split("\n## ")[0].splitlines() if line.startswith("|")]
+    return {cells[0]: cells[1:] for cells in ([cell.strip() for cell in row.strip("|").split("|")] for row in rows)}
+
+
+def test_missing_records_are_listed_not_scored(scored):
+    out = scored([question("S1"), question("S2")], [LiveModel(), None])
+    assert "S2" in out.split("## ")[0]
+    assert all(row[0] == "1/1" for name, row in table(out, "Düzenler").items() if name.startswith("A"))
+
+
+def test_question_with_one_missing_layout_leaves_every_layout(scored, records):
+    questions = [question("S1"), question("S2")]
+    scored(questions, [LiveModel(), LiveModel()])
+    kept = [line for line in records.read_bytes().splitlines(True)
+            if not (json.loads(line)["question"] == "S2" and json.loads(line)["agent"] == "A5")]
+    records.write_bytes(b"".join(kept))
+    out = scored(questions, [])
+    assert "S2" in out.split("## ")[0]
+    assert {row[0] for name, row in table(out, "Düzenler").items() if name.startswith("A")} == {"1/1"}
+
+
+def test_no_usable_record_gives_no_result(scored, records):
+    records.write_bytes(b"")
+    out = scored([question("S1")], [])
+    assert "0/1" in out and "S1" in out.split("## ")[0] and "düzen seçilemez" in out
+    assert {row[0] for name, row in table(out, "Düzenler").items() if name.startswith("A")} == {"0/0"}
+
+
+def test_score_needs_the_record_file(tmp_path, records):
+    path = tmp_path / "sorular.json"
+    path.write_text(json.dumps([question()]), "utf-8")
+    with pytest.raises(SystemExit):
+        score.main(["--db", str(DEV_DB), "--questions", str(path), "--records", str(records)])
+    assert not records.exists()
+
+
+def test_layout_table_numbers(scored):
+    questions = [question("S1"), question("S2", blind=True, level="zor")]
+    out = scored(questions, [LiveModel(cost=0.01), LiveModel(cost=0.03, A1=PRODUCTS)])
+    rows = table(out, "Düzenler")
+    assert rows["A1"] == ["1/2", "1/1", "0/1", "1,00", "0,0200", "0"]
+    assert rows["A2"] == ["2/2", "1/1", "1/1", "1,00", "0,0200", "0"]
+    # S1'de iki ajan yeter. S2'de üçü de çalışır, çoğunluk doğrudur ve kontrolcü gerekmez.
+    assert rows["A1+A2+A3"] == ["2/2", "1/1", "1/1", "2,50", "0,0550", "0"]
+    assert table(out, "Seviyelere göre doğru")["A1"] == ["1/1", "0/0", "0/1", "0/0"]
+    assert table(out, "Sonuç türleri")["A1"] == ["1", "0", "1", "0", "0", "0", "0", "0", "0"]
+
+
+def test_unknown_cost_is_not_zero(scored):
+    out = scored([question()], [LiveModel(cost=None)])
+    assert table(out, "Düzenler")["A1"][4] == "bilinmiyor"
+
+
+def test_checker_retry_is_counted(scored):
+    live = LiveModel(A1=[PRODUCTS, ORDERS], checker=[decide("retry", reason="Siparişleri say.")] + [PICK] * 99)
+    out = scored([question()], [live])
+    rows = table(out, "Düzenler")
+    assert rows["A1"][-1] == "0" and rows["A1 + kontrolcü"][-1] == "1"
+    assert rows["A1 + kontrolcü"][3] == "4,00"  # iki yazma, iki kontrol
+
+
+def test_checker_caught_and_broken(scored):
+    """S1'de kontrolcü yanlış SQL'i geri gönderir, S2'de doğru SQL yerine ret verir."""
+    fix = LiveModel(A1=[PRODUCTS, ORDERS], checker=[decide("retry", reason="Siparişleri say.")] + [PICK] * 99)
+    spoil = LiveModel(checker=decide("refuse", refusal_reason="no_data"))
+    rows = table(scored([question("S1"), question("S2")], [fix, spoil]), "Kontrolcünün etkisi")
+    assert rows["A1"] == ["1/2", "1/2", "1 (S1)", "1 (S2)"]
+    assert rows["A2"] == ["2/2", "1/2", "0", "1 (S2)"]
+
+
+def test_common_errors(scored):
+    questions = [question("S1"), question("S2"), question("S3", must_state=["iptal"])]
+    live = [LiveModel(A1=PRODUCTS, A2=PRODUCTS, A3=RETURNS),  # üç yanlış, ikisi aynı
+            LiveModel(A1=PRODUCTS, A2=PRODUCTS),               # yarıdan az
+            LiveModel()]                                       # sessiz tahminin satırları doğrudur
+    rows = table(scored(questions, live), "Tekli ajanların ortak yanlışları")
+    assert rows["S1"] == ["3", "A1: yanlış satır, A2: yanlış satır, A3: yanlış satır", "A1, A2"]
+    assert "S2" not in rows
+    assert rows["S3"][0] == "6" and rows["S3"][2] == "yok"
+
+
+@pytest.mark.parametrize("gain,winner", [(0, "ucuz"), (1, "ucuz"), (2, "pahalı"), (3, "pahalı")])
+def test_selection_needs_two_more_right(gain, winner):
+    assert select([("pahalı", 0.05, 10 + gain), ("ucuz", 0.01, 10)]) == winner
+
+
+def test_selection_compares_with_the_current_choice():
+    assert select([("a", 1, 10), ("b", 2, 12), ("c", 3, 13)]) == "b"
+    assert select([("a", 1, 10), ("b", 2, 11), ("c", 3, 12)]) == "c"
+    assert select([("a", 1, 10), ("b", 1, 11)]) == "b"           # aynı fiyat, daha çok doğru
+    assert select([("a", None, 11), ("b", 2, 10)]) == "b"        # maliyeti bilinmeyen, en pahalı sayılır
+
+
+@pytest.mark.parametrize("blind_ones", [LiveModel(), LiveModel(A1=PRODUCTS, A4=PRODUCTS), LiveModel(cost=5.0, A1=REFUSE)])
+def test_blind_questions_never_change_the_selection(scored, blind_ones):
+    questions = [question("S1"), question("S2"), *(question(f"K{i}", blind=True) for i in range(3))]
+    live = [LiveModel(A1=PRODUCTS, A2=PRODUCTS, A3=PRODUCTS, A4=PRODUCTS, A5=PRODUCTS) for _ in range(2)]
+    section = scored(questions, [*live, *[blind_ones] * 3]).split("## Seçim")[1].split("\n## ")[0]
+    assert "Seçilen düzen: A6\n" in section
+
+
+def test_wrong_questions_have_an_empty_reason_column(scored):
+    rows = table(scored([question("S1")], [LiveModel(A1=PRODUCTS)]), "Doğru olmayan cevaplar")
+    assert rows["S1"][0] == score.WRONG_ROWS and "A1" in rows["S1"][1] and rows["S1"][2] == ""
+
+
+def test_markdown_file(scored, tmp_path):
+    out = scored([question()], [LiveModel()], "--markdown", str(tmp_path / "rapor.md"))
+    assert (tmp_path / "rapor.md").read_text("utf-8").strip() == out.strip()
+
+
+# --- ask.py çıktısının puanlanması ---
+
+ITEMS = [("sorgu", "SELECT 1", "Sonuç: 5.", "query"),
+         *((reason, None, f"{text} Ek cümle.", "refuse") for reason, text in REFUSALS.items()),
+         ("hata", None, FAILED, "failed"),
+         ("yok", None, '"kargo" için kayıtlı bir iade nedeni bulunamadı. Kayıtlı değer yok.', "not_found"),
+         ("soru", None, "Hangi ay?\n1) Mayıs\n2) Haziran", "clarify")]
+
+
+@pytest.mark.parametrize("sql,answer,kind", [item[1:] for item in ITEMS], ids=[item[0] for item in ITEMS])
+def test_kind_of_batch_answer(sql, answer, kind):
+    assert score.kind_of({"sql": sql, "answer": answer}) == kind
+
+
+MISSING_CITY = agent_answer("query", "SELECT COUNT(*) AS n FROM v_customers WHERE city IN (:deger1)",
+                            columns=ORDERS.columns, value_filters=[ValueFilter("deger1", "city", ["yokboylesehir"])])
+
+
+@pytest.mark.parametrize("answer,kind", [(ORDERS, "query"), (REFUSE, "refuse"), (CLARIFY, "clarify"),
+                                         (MISSING_CITY, "not_found"), (ModelError("Kesildi", USAGE), "failed")])
+def test_kind_of_agrees_with_the_program(ask, records, answer, kind):
+    reply = ask(RecordedModel(records, LiveModel(A1=answer)), NORMAL[0])
+    assert score.kind_of({"sql": reply.sql, "answer": reply.text}) == reply.kind == kind
+
+
+def test_score_batch_results(tmp_path, capsys, monkeypatch):
+    """ask.py --batch çıktısı baştan sona puanlanır."""
+    monkeypatch.setattr(cli, "LOG_PATH", tmp_path / "log.jsonl")
+    questions = [question("S1"), question("S2"), question("S3", "refuse", must_state=["okuma"]), question("S4")]
+    source, results = tmp_path / "sorular.json", tmp_path / "sonuc.json"
+    source.write_text(json.dumps(questions[:3]), "utf-8")
+    cli.main(["--db", str(DEV_DB), "--batch", str(source), "--out", str(results), "--mode", "single"],
+             FakeModel([ORDERS, PRODUCTS, REFUSE]))
+    source.write_text(json.dumps(questions), "utf-8")
+    capsys.readouterr()
+    score.main(["--db", str(DEV_DB), "--questions", str(source), "--results", str(results), "--today", "2026-03-01"])
+    out = capsys.readouterr().out
+    assert "S4" in out.split("## ")[0] and "2026-03-01" in out
+    assert table(out, "Düzenler")["sonuc.json"][:3] == ["2/3", "2/3", "0/0"]
+    assert table(out, "Doğru olmayan cevaplar")["S2"][0] == score.WRONG_ROWS
+    assert "Kontrolcünün etkisi" not in out and "Seçim" not in out
+
+
+def test_batch_results_use_the_given_day(tmp_path, capsys):
+    q = question() | {"reference_sql": "SELECT :bugun AS n FROM v_orders LIMIT 1"}
+    source, results = tmp_path / "sorular.json", tmp_path / "sonuc.json"
+    source.write_text(json.dumps([q]), "utf-8")
+    results.write_text(json.dumps([{"id": "S1", "question": q["question"], "sql": "SELECT 1",
+                                    "rows": [["2026-03-01"]], "answer": "x"}]), "utf-8")
+    base = ["--db", str(DEV_DB), "--questions", str(source), "--results", str(results)]
+    for day, right in (("2026-03-01", "1/1"), ("2026-03-02", "0/1")):
+        score.main([*base, "--today", day])
+        assert table(capsys.readouterr().out, "Düzenler")["sonuc.json"][0] == right
