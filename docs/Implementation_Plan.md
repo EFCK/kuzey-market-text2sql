@@ -1,6 +1,6 @@
 # Türkçe Soru → SQL → Cevap: Uygulama Planı
 
-> **Tarihsel kayıt.** Bu, kod yazılmadan önceki plandır ve güncel değildir. Task 1-14 tamamlandı, Task 15 (yerel kontrolcü) yapılmadı. Teslim edilen sistem bazı yerlerde plandan ayrılır: varsayılan düzen `vote`, sınırlar ve bazı dosya adları farklıdır. Güncel bilgi [README](../README.md), [Architecture.md](Architecture.md) ve [değerlendirme raporundadır](../docs/evaluation_report.md).
+> **Tarihsel kayıt.** Bu, kod yazılmadan önceki plandır ve güncel değildir. Task 1-14 tamamlandı, Task 15 (yerel kontrolcü) yapılmadı. Teslim edilen sistem bazı yerlerde plandan ayrılır: varsayılan düzen `vote`, sınırlar ve bazı dosya adları farklıdır. Güncel bilgi [README](../README.md), [Architecture.md](Architecture.md) ve [değerlendirme raporundadır](evaluation_report.md).
 
 **Goal:** Türkçe soruyu güvenli biçimde SQL'e çeviren, çalıştıran ve anlaşılır cevap veren `ask.py` programını, ölçümünü ve belgelerini teslim etmek.
 

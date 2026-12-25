@@ -20,39 +20,49 @@ SELECT COUNT(*) AS iptal_sayisi FROM v_orders WHERE status = 'cancelled' AND ord
 
 ## Kurulum
 
-Python 3.12 ya da daha yeni bir sürüm gerekir (3.12, 3.13 ve 3.14 ile denendi). Eski sürümde program bunu yazıp durur. Program için tek dış kütüphane `anthropic` paketidir. Komutları proje klasöründe çalıştırın.
+Kurulum için yalnızca [`uv`](https://docs.astral.sh/uv/getting-started/installation/) gerekir. Python 3.12'yi `uv` kendisi bulur, bilgisayarda yoksa indirir.
 
-**`uv` ile:**
+**1. `uv` kurun** (varsa bu adımı atlayın, sonra yeni bir terminal açın):
 
 ```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Windows PowerShell'de: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+
+**2. Projeyi indirin ve ortamı kurun:**
+
+```bash
+git clone https://github.com/EFCK/kuzey-market-text2sql.git
+cd kuzey-market-text2sql
 uv venv --python 3.12
 source .venv/bin/activate
 uv pip install -r requirements.txt
 ```
 
-**`venv` ile** (önce `python3 --version` ile sürümü kontrol edin):
+Windows PowerShell'de `source` satırı yerine `.venv\Scripts\activate` yazın. Bundan sonraki bütün komutlar bu klasörde ve bu ortam açıkken çalışır.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-```
-
-Debian ve Ubuntu'da `python3 -m venv` "ensurepip is not available" hatası verirse önce `sudo apt install python3-venv` çalıştırın. Windows PowerShell'de ortamı `.venv\Scripts\activate` açar.
-
-**Kimlik bilgisi:** API anahtarını ortam değişkenine yazın. Anahtarı repoya eklemeyin.
+**3. API anahtarını ortam değişkenine yazın.** Anahtarı repoya eklemeyin.
 
 ```bash
 export ANTHROPIC_API_KEY="anahtarınız"
 ```
 
-Anahtar yerine tarayıcıyla giriş de yapabilirsiniz:
+Windows PowerShell'de: `$env:ANTHROPIC_API_KEY="anahtarınız"`
+
+Anahtar yerine tarayıcıyla giriş de yapabilirsiniz. İkisi birden varsa anahtar kullanılır:
 
 ```bash
 ant auth login   # `ant` komutunun kurulumu: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
-İkisi birden varsa anahtar kullanılır.
+**4. Deneyin.** Bu komut ücretli bir API çağrısı yapar (yaklaşık 0,06 dolar):
+
+```bash
+python ask.py --db CaseStudy/ecommerce_dev.db --question "Mart ayında kaç sipariş verildi?"
+```
+
+Program Python 3.12, 3.13 ve 3.14 ile denendi. Eski sürümde bunu yazıp durur. Tek dış kütüphane `anthropic` paketidir.
 
 ## Çalıştırma
 
@@ -98,7 +108,7 @@ Bu komutlar ücretli API çağrısı yapar.
 Aynı sistem tarayıcıda da kullanılabilir. Sayfa, Hugging Face'in Gradio kütüphanesiyle yapıldı. `ask.py` için Gradio gerekmez, bu yüzden ayrı bir dosyadan kurulur:
 
 ```bash
-uv pip install -r requirements-web.txt     # venv ile: python -m pip install -r requirements-web.txt
+uv pip install -r requirements-web.txt
 python web.py --db CaseStudy/ecommerce_dev.db
 ```
 
@@ -127,7 +137,7 @@ Toplu çalıştırmada bir soru ortalama 0,012-0,013 dolar tutar. Tek başına s
 Testler API anahtarı ve internet istemez:
 
 ```bash
-uv pip install -r requirements-dev.txt     # venv ile: python -m pip install -r requirements-dev.txt
+uv pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
@@ -166,20 +176,33 @@ python eval/score.py --db ../ikinci.db --questions eval/questions.json --results
 ## Mimari
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 260}}}%%
 flowchart TD
-    Q(["Türkçe soru"]) --> P["Kod: soruyu temizler"]
-    P --> A["Model: SQL ve cevap şablonu yazar"]
-    A --> S["Kod: SQL'i boş bir veritabanında denetler"]
-    S --> X["SQLite: salt okuma çalıştırır"]
-    X --> C["Kod: şablonu gerçek değerlerle doldurur"]
-    C --> R(["Cevap, varsayımlar, SQL"])
-    S -. "hata metni, en fazla 2 düzeltme" .-> A
-    X -. "sabit hata metni" .-> A
-    A -. "netleştirme isteği" .-> K["Kontrolcü model: seçer, geri gönderir,<br/>reddeder ya da soru sorulmasını ister"]
-    K -.-> C
+    Q(["Başlangıç:<br/>Türkçe soru"]) --> P["0. Girdi temizliği: kod<br/>uzunluk, görünmez karakterler"]
+    P --> G["1. Ajanlar: SQL yazar<br/>birbirini görmez,<br/>aynı anda çalışır"]
+    G --> S["2. Statik kontrol: kod<br/>SQL çalışmaz"]
+    S --> X["3. Çalıştırma: SQLite<br/>salt okuma, süre ve satır sınırı"]
+    X --> V{"4. Oylama: kod<br/>çoğunluk ne dedi?"}
+    V -->|"bu istek yapılamaz"| M(["Bitiş: ret açıklaması<br/>sql = null, rows = null"])
+    V -->|"aynı sonucu buldu"| C["6. Sonuç kontrolü ve şablon: kod"]
+    V -->|"çoğunluk yok ya da soru belirsiz"| K{"5. Kontrolcü: Opus<br/>soru + SQL'ler + varsayımlar"}
+    K -->|"istek yasak"| M
+    K -->|"seç, varsayımı yaz"| C
+    K -->|"netleştirme gerekiyor"| U[/"Kullanıcıya sorulur,<br/>cevabı beklenir"/]
+    K -.->|"geri gönder: gerekçe"| G
+    U -->|"hazır bir seçeneği seçti"| C
+    U -->|"kendi cümlesini yazdı:<br/>ilk soru + cevap"| P
+    C --> A(["Bitiş: cevap ve varsayımlar"])
+    S -. hata metni .-> G
+    X -. hata metni .-> G
 ```
 
-Varsayılan `vote` düzeninde kod, ajanların sonuçlarını karşılaştırır ve oylar. Kontrolcü çoğunluk çıkmadığında da çalışır.
+Şema varsayılan `vote` düzenini gösterir. Oval kutular başlangıç ve bitiş, eşkenar dörtgenler karar, kesik çizgiler geri dönüştür.
+
+- **Düzeltme sınırı:** Her ajan SQL'ini en fazla 2 kez düzeltir. Kontrolcü bir soruda en fazla 1 kez geri gönderir.
+- **Kullanıcı yoksa** (toplu çalıştırma) soru sorulmaz. Kontrolcü en makul SQL'i seçer ve varsayımı cevapta yazar. Hiçbir SQL soruya uymuyorsa sonuç bir netleştirme sorusudur.
+
+Adımların ayrıntısı [mimari belgenin 4. bölümündedir](docs/Architecture.md#4-akış).
 
 | Dosya | İşi |
 |---|---|
@@ -239,58 +262,37 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 
 ## Bilinen eksikler
 
-**Düzen seçimi**
-- Denenen verilerde tek Sonnet (A4), tek Opus (A1) ve 3 Sonnet iki veritabanında da aynı doğruluğu verdi (48/48). Yani 3 Sonnet'in ölçülmüş bir üstünlüğü yoktur.
-- Teslim edilen düzen en ucuzu değildir:
-
-  | Düzen | Soru başına $, verilen veritabanı | Soru başına $, ikinci veritabanı |
-  |---|---|---|
-  | Tek Sonnet (A4), seçim kuralının sonucu | 0,0057 | 0,0067 |
-  | Tek Opus (A1) | 0,0110 | 0,0102 |
-  | 3 Sonnet, gerektiğinde Opus kontrolcü (teslim edilen) | 0,0119 | 0,0132 |
-
-- 3 Sonnet'i iki nedenle seçtim. Teknik neden: tek ajanın rastgele bir hatasını diğer ikisi düzeltebilir. Ölçümde bunun tek örneği var: A5 tek başına S41'i kaçırdı, oylama kaçırmadı. Tek örnek bir kanıt değildir. Kişisel neden: for the love of the game.
-- Tek Sonnet'i çalıştırmak için `text2sql/config.py` içinde `SINGLE_AGENT = "A4"` yazın ve `--mode single` kullanın.
+**Ölçüm ve düzen seçimi**
+- Test seti bu modeller için kolaydır, düzenlerin çoğu 48/48 aldı. Bu sonuç, sistemin daha zor sorulardaki başarısını göstermez.
+- 3 Sonnet'in ölçülmüş bir üstünlüğü yoktur. Denenen verilerde tek Sonnet (A4), tek Opus (A1) ve 3 Sonnet aynı doğruluğu verdi. Teslim edilen düzen soru başına 0,0119 dolar, tek Sonnet 0,0057 dolar tuttu.
+- 3 Sonnet'i iki nedenle seçtim. Teknik neden: tek ajanın rastgele bir hatasını diğer ikisi düzeltebilir. Kişisel neden: for the love of the game.
+- Bütün ajanlar aynı yanlışı yaparsa oylama bunu yakalamaz.
 
 **Yapılmayan bonus maddeler**
 - Soruya göre tablo seçimi (BONUS-1) yoktur. Model her soruda 6 view'ın hepsinin açıklamasını görür. Veritabanı küçük olduğu için bunu burada denemeye gerek görmedim: açıklamalar prompt'un yalnızca %9'udur (18.500 karakterin yaklaşık 1.700'ü). Yanlış tablo seçilirse model gereken tabloyu görmez ve sonuç bozulur. Bu adım ayrıca ek testler gerektirir. Veritabanı büyük olsaydı, şemanın prompt'ta tuttuğu yeri azaltmak için tablo seçimi yapılması gerekirdi. 200 tablolu ortam için plan [tasarım notundadır](docs/design_note.md).
 - Soruya göre örnek seçimi (BONUS-2) yoktur. Seçim yapmaya yetecek kadar örnek yok. Bu yüzden prompt'a her soruda aynı 10 soru-cevap örneği eklenir.
 
 **Çalıştırma**
-- Bir Anthropic API anahtarı ya da girişi gerekir. Yerel model desteği yoktur.
-- Süre sınırı her sorgu için ayrıdır. Bir sorunun toplam süresi sınırlı değildir.
-- Süre sınırı, tek bir SQLite adımını ortasında durduramaz. Bu yüzden bir adımın işleyebileceği metin 100 bin baytla sınırlıdır. Bilerek yavaş yazılmış altı sorgu denendi, en uzunu 11 saniyede durdu.
-- Hesapta kredi yoksa API bunu HTTP 400 ile bildirebilir. O durumda toplu çalıştırma durmaz, bütün sorular cevapsız kalır. Neden ekrana yazılır.
-- `vote` düzeninde Ctrl-C, çalışan çağrıların bitmesini bekler.
-
-**Sohbet sayfası**
-- Sorular bağımsızdır. "Peki nisanda?" gibi bir soru öncekini hatırlamaz. Tek istisna netleştirme cevabıdır.
-- Sohbetler yalnızca sunucunun belleğindedir. Sayfa yenilenince ya da sunucu kapanınca silinir.
-- Modele "kullanıcı yok" denir, çünkü sayfa cevap beklerken durmaz. Bu yüzden sistem terminaldekinden daha seyrek soru sorabilir ve onun yerine varsayım yazar.
-- Sayfa sahte modelle denendi, gerçek modelle denenmedi.
-- Sayfada oturum açma yoktur. Bu yüzden başka bilgisayarlara açılmamalıdır.
+- Süre sınırı her sorgu için ayrıdır, bir sorunun toplam süresi sınırlı değildir. Tek bir sorgu da sınırı biraz aşabilir: bilerek yavaş yazılmış sorguların en uzunu 11 saniyede durdu.
+- Hesapta kredi yoksa toplu çalıştırma durmayabilir ve bütün sorular cevapsız kalır. Neden ekrana yazılır.
+- Program yalnızca Linux'ta denendi. Windows komutları denenmedi.
 
 **Kişisel veri**
-- Soru metni modele gider. Soruya yazılan kişisel bilgi bilgisayardan çıkar.
-- Kontrolcünün kullandığı Opus 5.6, verinin 30 gün saklanmasını gerektirir. İstisna, Anthropic'in sıfır saklama için uygun bulduğu kurumlardır.
-- E-posta adresi kapalıdır, alan adı açıktır. Kişiye özel, nadir bir alan adı tek bir kişiyi gösterebilir.
-- Ad ile alan adı aynı sorguda okunamaz. Ama iki ayrı soruyla müşteri numarası üzerinden birleştirilebilir. Verilen veritabanında 450 adresin 306'sı bu yolla tahmin edilebilir. Bunu tam kapatmak için alan adı yalnızca sayımlarda açılmalıdır.
-- Kötü niyetli bir SQL, bilerek hata verip vermeyerek modele küçük bir bilgi taşıyabilir. Modele sonuç satırı gitmez, ama sorgunun hata verdiği ve hatanın türü gider.
-- Modele giden örnek değerlerden biri kısa bir talimat içerebilir. Prompt bunu veri sayar, ama bu kesin bir koruma değildir. Asıl koruma yukarıdaki katmanlardır.
+- Soru metni modele gider. Soruya yazılan kişisel bilgi bilgisayardan çıkar. Kontrolcünün kullandığı Opus 5.6, verinin 30 gün saklanmasını gerektirir.
+- Müşteri adı ile e-posta alan adı aynı sorguda okunamaz, ama iki ayrı soruyla müşteri numarası üzerinden birleştirilebilir. Verilen veritabanında 450 adresin 306'sı bu yolla tahmin edilebilir. Alan adını yalnızca sayımlarda açmak bunu zorlaştırır, ama tamamen kapatmaz.
+- Modele giden örnek değerlerden biri kısa bir talimat içerebilir. Kötü niyetli bir SQL de hata verip vermeyerek modele küçük bir bilgi taşıyabilir.
 
 **Cevap**
-- "Geçen ay" gerçek tarihe bağlıdır. Verilen veri yalnızca 2025'i kapsar. Bu yüzden böyle bir soru boş sonuç ya da 0 verebilir. Cevap, bugünün tarihini ve verinin aralığını yazar.
-- Kategori filtresi üç düzeyli ağaçta eksiksizdir. Daha derin bir ağaçta, ara kategorinin iki ya da daha çok düzey altındaki ürünler sayılmaz.
-- Tam yazımı bulunamayan bir kupon, şehir, kategori ya da iade nedeni için benzer tek değer kullanılabilir. Cevap kullanılan değeri yazar. Tek istisna: modelin yazdığı kısa bir kök başka bir kayıtlı değerin tam adıysa bu not yazılmaz.
+- Tam yazımı bulunamayan bir kupon, şehir, kategori ya da iade nedeni için benzer tek değer kullanılabilir. Cevap kullanılan değeri yazar, ama modelin yazdığı kısa bir kök başka bir kayıtlı değerin tam adıysa bu not yazılmaz.
 - "En çok hangi…" sorularında yalnızca birinci yazılır. Birincilikte eşitlik varsa cevap bunu göstermeyebilir.
-- 0,005'ten küçük değerler cevap metninde 0 görünür. `rows` alanında tam değer kalır.
-- 10.000 satırdan uzun iki sonucu oylama yalnızca ilk 10.000 satırla karşılaştırır.
-- "Fark etmez" gibi serbest bir metin, netleştirme sorusuna verilmiş cevap sayılır. Ajanlar bu metinle yeniden çalışır.
-- Bütün ajanlar aynı yanlışı yaparsa oylama bunu yakalamaz.
+- Kategori filtresi üç düzeyli ağaçta eksiksizdir. Daha derin bir ağaçta bazı alt kategorilerin ürünleri sayılmaz.
+
+Daha küçük sınırlar [mimari belgenin 10. bölümündedir](docs/Architecture.md#küçük-sınırlar-ve-davranışlar).
 
 ## Belgeler
 
 - [Değerlendirme raporu](docs/evaluation_report.md)
 - [Tasarım notu](docs/design_note.md): 200 tablolu Oracle ortamına geçiş
-- [Mimari tasarım](CaseStudy/Architecture.md): kararların ayrıntısı
-- [Veri bulguları](CaseStudy/Schema.md)
+- [Mimari tasarım](docs/Architecture.md): kararların ayrıntısı
+- [Veri bulguları](docs/Schema.md)
+- [Case study metni](docs/Case_Study.md): PDF'in metin hali ve gereksinim kimlikleri

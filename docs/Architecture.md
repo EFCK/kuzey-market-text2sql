@@ -12,7 +12,6 @@ SQL bilmeyen Kuzey Market çalışanı Türkçe soru sorar ve doğru, anlaşıl�
 - Zorunlu maddelerin tamamı: REQ-1 … REQ-6, DEL-1 … DEL-4, CLI-1 … CLI-7.
 - Sorgu sonucu hiçbir dil modeline gitmez.
 - README adımlarıyla tek seferde kurulur ve çalışır.
-- Kod, görüşmede her parçası açıklanabilecek kadar küçük ve sadedir.
 
 **Hedef olmayanlar**
 - Çok turlu sohbet ve oturum açma. Netleştirme sorusu bu sınırın dışındadır. Sonradan eklenen web sayfasında (BONUS-4) da her soru bağımsızdır.
@@ -341,7 +340,7 @@ Statik kontrol (akıştaki 2. adım), modelin SQL'ini bellekteki boş bir verita
 
 **Ad ile alan adı neden birlikte okunamaz?** Verilen veritabanında 450 adresin 306'sı `ad.soyad@alan` biçimindedir. İkisini birlikte okuyan tek bir sorgu bu adresleri verir. Statik kontrol böyle bir SQL'i geri çevirir ve ajandan isteği reddetmesini ister.
 
-Kalan riskler: Bir müşterinin kendine ait alan adı (`aliveli.com` gibi) onu tanıtabilir. Ad ve alan adı, iki ayrı soruyla müşteri numarası üzerinden birleştirilebilir. İkisi de README'de bilinen sınır olarak yazılır.
+Kalan riskler: Bir müşterinin kendine ait alan adı (`aliveli.com` gibi) onu tanıtabilir. Ad ve alan adı, iki ayrı soruyla müşteri numarası üzerinden birleştirilebilir. Birleştirme riski README'de, nadir alan adı riski Bölüm 10'da yazılır.
 
 Oylamada her ajanın SQL'i aynı katmanlardan geçer.
 
@@ -373,11 +372,10 @@ Birinci kural modelin davranışına bağlıdır ve hiçbir yöntem onu %100 gar
 
 Seçili örnekler, veritabanından modele giden tek metindir. Sütun başına en fazla 3 değer gider. Kısa bir talimat bu sınırdan yine de geçebilir. Bu risk bilinir ve aşağıdaki sınırla karşılanır.
 
-**Ek model kullanılmaz.** Soruyu önceden sınıflandıran ayrı bir koruma modeli ya da yasaklı kelime listesi yoktur. İkisi de geçerli soruyu yanlışlıkla reddedebilir ve ikisi de aşılabilir:
+**Ek model kullanılmaz.** Soruyu önceden sınıflandıran ayrı bir koruma modeli ya da yasaklı kelime listesi yoktur. İkisi de geçerli soruyu yanlışlıkla reddedebilir ve ikisi de aşılabilir. Okunan iki makale de korumayı yalnızca modele bırakmaz:
+
 - [Tasarım kalıpları makalesi](https://arxiv.org/html/2506.08837v3) algılama filtrelerinin sezgisel kaldığını ve garanti vermediğini söyler. Asıl korumayı sistemin yapısına koyar.
-- [InjecGuard](https://arxiv.org/html/2410.22770v3) tablosunda GPT-4o, içinde şüpheli kelime geçen zararsız cümlelerin %86,73'ünü doğru tanır. Yani yaklaşık %13'ünü yanlışlıkla zararlı sayar. Haiku ve Türkçe için bir ölçüm bulunmadı.
-- [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html) kelime filtrelerinin yanlış alarm verdiğini ve güvenlik sınırı olmadığını belirtir.
-- [Prompt-to-SQL makalesi](https://syssec.dpss.inesc-id.pt/papers/pedro_icse25.pdf) yalnızca prompt'a yazılan yasakların yetmediğini gösterir. Önerdiği dört önlemden üçü ek model istemez: SQL denetimi, SQL'i yeniden yazma ve gerekli veriyi önceden verme. Dördüncüsü, sorgu sonucunu okuyan modeli korur. Bizde sonucu okuyan model yoktur.
+- [Prompt-to-SQL makalesi](https://syssec.dpss.inesc-id.pt/papers/pedro_icse25.pdf) yalnızca prompt'a yazılan yasakların yetmediğini gösterir. Önerdiği dört önlemden üçü ek model istemez: SQL denetimi, SQL'i yeniden yazma ve gerekli veriyi önceden verme. Dördüncüsü, sorgu sonucunu okuyan modeli korur. Bu sistemde sonucu okuyan model yoktur.
 
 **Kod kontrolleri:** Her kontrol aynı girdiye her zaman aynı cevabı verir.
 
@@ -481,6 +479,31 @@ python ask.py --db ecommerce_dev.db --batch questions.json --out results.json
 - API anahtarı `ANTHROPIC_API_KEY` ortam değişkeninden okunur. Anahtar yerine `ant auth login` ile tarayıcıdan giriş de kullanılabilir. İkisi de yoksa program ne yapılacağını söyleyip durur.
 - Soru başına süre, token ve tahmini maliyet ayrı bir günlük dosyasına yazılır (BONUS-3). Günlükte sonuç satırları yer almaz.
 
+### Küçük sınırlar ve davranışlar
+
+Önemli eksikler [README](../README.md#bilinen-eksikler) dosyasındadır. Aşağıdakiler bilinçli tercihler ya da küçük ayrıntılardır.
+
+**Çalıştırma**
+- Bir Anthropic API anahtarı ya da girişi gerekir. Yerel model desteği yoktur.
+- Kredi bitince API bunu HTTP 400 ile bildirebilir. Toplu çalıştırma yalnızca 401, 402 ve 403 kodlarında durur.
+- `vote` düzeninde Ctrl-C, çalışan çağrıların bitmesini bekler.
+- Tek Sonnet'i çalıştırmak için `text2sql/config.py` içinde `SINGLE_AGENT = "A4"` yazılır ve `--mode single` kullanılır.
+- Opus 5.6'nın 30 günlük saklama şartının istisnası, Anthropic'in sıfır saklama için uygun bulduğu kurumlardır.
+
+**Sohbet sayfası**
+- Sorular bağımsızdır. "Peki nisanda?" gibi bir soru öncekini hatırlamaz. Tek istisna netleştirme cevabıdır.
+- Sohbetler yalnızca sunucunun belleğindedir. Sayfa yenilenince ya da sunucu kapanınca silinir.
+- Modele "kullanıcı yok" denir, çünkü sayfa cevap beklerken durmaz. Bu yüzden sistem terminaldekinden daha seyrek soru sorabilir ve onun yerine varsayım yazar.
+- Sayfanın testleri sahte model kullanır. Gerçek modelle yalnızca birkaç soruyu elle denedim, bu cevaplar ölçüme dahil değildir.
+- Sayfada oturum açma yoktur. Bu yüzden başka bilgisayarlara açılmamalıdır.
+
+**Cevap**
+- "Geçen ay" gerçek tarihe bağlıdır. Verilen veri yalnızca 2025'i kapsar, bu yüzden böyle bir soru boş sonuç ya da 0 verebilir. Cevap, bugünün tarihini ve verinin aralığını yazar.
+- "Fark etmez" gibi serbest bir metin, netleştirme sorusuna verilmiş cevap sayılır. Ajanlar bu metinle yeniden çalışır.
+- Kişiye özel, nadir bir e-posta alan adı tek bir kişiyi gösterebilir.
+- 0,005'ten küçük değerler cevap metninde 0 görünür. `rows` alanında tam değer kalır.
+- 10.000 satırdan uzun iki sonucu oylama yalnızca ilk 10.000 satırla karşılaştırır.
+
 ## 11. Ölçüm (REQ-6)
 
 - **Soru seti:** 7 örnek soru ve en az 30 yeni soru. Yeni soruların en az 16'sı orta ve zor SQL sorusudur. Seviyeler: kolay, orta, zor, davranış.
@@ -500,7 +523,7 @@ python ask.py --db ecommerce_dev.db --batch questions.json --out results.json
 
   Dağılımlar ölçümden önce sabittir. Çok sayıda dağılım deneyip en iyisini seçmek, küçük sette şansı seçmek olur.
 - **Seçim kuralı (ölçümden önce sabitlenir):** En ucuz düzen varsayılandır. Daha pahalı bir düzen, en az 2 soru daha fazla doğru yaparsa seçilir. 38 açık soruda 1 soru yaklaşık 2,6 puandır ve rastlantı olabilir. Seçim kör olmayan sorularla yapılır, kör setle doğrulanır.
-- **Karar (ölçümden sonra):** Kural tek Sonnet ajanını (A4) gösterdi. Teslim edilen düzen A4+A5+A6 ve gerektiğinde çalışan Opus kontrolcüdür. Kuraldan neden ayrıldığım [değerlendirme raporunda](../docs/evaluation_report.md) yazar.
+- **Karar (ölçümden sonra):** Kural tek Sonnet ajanını (A4) gösterdi. Teslim edilen düzen A4+A5+A6 ve gerektiğinde çalışan Opus kontrolcüdür. Kuraldan neden ayrıldığım [değerlendirme raporunda](evaluation_report.md) yazar.
 - **Tahmini maliyet (ölçümden önce):** Bir veritabanında 48 soru için birinci adım (11 düzen) yaklaşık 327-408 çağrıdır. Çağrı başına 1.000 çıkış token'ı ile 6-7 dolar, 2.000 ile 11-14 dolar tutar. İkinci adım (seçilen düzende sürekli kontrolcü) yaklaşık 55-90 çağrı ve 1-4 dolardır. İkinci veritabanı aynı tutarı bir kez daha ister. Gerçek maliyet önce 3 soruda ölçülür. Kayıt betiği verilen dolar sınırını aşmadan durur.
 - **Kontrolcünün ölçümü:** Önce 11 düzenden biri seçilir. Sonra kontrolcü, yalnızca seçilen düzende ve ajanlar anlaşsa bile bütün sorularda çalıştırılır. İki sayı raporlanır: yakaladığı ortak yanlış ve bozduğu doğru SQL. Açık sorularda ilki daha büyükse kontrolcü teslim edilen sistemde de her soruda çalışır. Kör sorular yalnızca ayrıca gösterilir.
 - **Yerel kontrolcü denemesi (yapılmadı):** Düşünülen deneme şuydu: yerel bir model soruyu, SQL'i ve tablodaki değerleri görür. Filtrenin gerçek değerlerle uyuşup uyuşmadığına bakar. Kaydedilmiş SQL'ler üzerinde çalışır, bu yüzden ek API maliyeti yoktur. Opus kontrolcüyle aynı iki sayıyla karşılaştırılır: yakalanan yanlış ve bozulan doğru. Serbest metin yazamaz, yalnızca hazır kodlardan seçer. Böylece tablo değerleri bulut modellerine taşınmaz.
@@ -511,7 +534,7 @@ python ask.py --db ecommerce_dev.db --batch questions.json --out results.json
 ## 12. Dosya yapısı
 
 ```
-case-study_text2sql/
+kuzey-market-text2sql/
 ├── ask.py                 # komut satırı girişi
 ├── requirements.txt
 ├── README.md              # DEL-2
@@ -534,8 +557,8 @@ case-study_text2sql/
 │   └── web.py             # Gradio sohbet sayfası (isteğe bağlı)
 ├── eval/                  # sorular, referans SQL, çalıştırıcı, ikinci DB betiği
 ├── tests/                 # güvenlik, view, şablon ve akış testleri
-├── docs/                  # değerlendirme raporu (DEL-3), tasarım notu (DEL-4)
-└── CaseStudy/             # verilen dosyalar ve bu dokümanlar
+├── docs/                  # değerlendirme raporu (DEL-3), tasarım notu (DEL-4), mimari ve diğer belgeler
+└── CaseStudy/             # verilen dosyalar: PDF, veritabanı, örnek sorular
 ```
 
 Dil Python 3.12 ya da daha yenisi. Tek zorunlu dış kütüphane `anthropic`. Testler için `pytest`. Testlerde model çağrısı taklit edilir, bu yüzden testler API anahtarı istemez.
@@ -588,13 +611,7 @@ Tasarım 24 Aralık 2026'da kesinleşti.
 | Kaynak | Tasarımda nerede kullanıldı |
 |---|---|
 | Pourreza ve ark., [CHASE-SQL: Multi-Path Reasoning and Preference Optimized Candidate Selection in Text-to-SQL](https://arxiv.org/html/2410.01943v1), 2024 | Farklı yöntemlerle birden çok SQL yazma, hata metniyle düzeltme, seçim yapan modelin sınırı (Bölüm 3, 6, 7) |
-| Huang ve ark., [Large Language Models Cannot Self-Correct Reasoning Yet](https://arxiv.org/abs/2310.01798), 2023 | Modelin kendi cevabını denetlemesi yerine ayrı ve temiz bir kontrolcü (Bölüm 7) |
-| Liu ve ark., [Spider 2.0-AIFunc: Extending Real-World Text-to-SQL to AI-Native SQL Workflows](https://arxiv.org/abs/2607.06229), 2026 | Opus ve Sonnet'in birlikte denenmesi (Bölüm 6, 11) |
-| Jin ve ark., [Pervasive Annotation Errors Break Text-to-SQL Benchmarks and Leaderboards](https://arxiv.org/abs/2601.08778), 2026 | Hazır sıralamalara güvenmek yerine kendi sorularımızla ölçüm ve elle doğrulanan referans SQL (Bölüm 11) |
-| Snowflake, [Verified Query Repository](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst/verified-query-repository) | Elle doğrulanmış sabit soru-SQL örnekleri (Bölüm 6) |
-| Beurer-Kellner ve ark., [Design Patterns for Securing LLM Agents against Prompt Injections](https://arxiv.org/html/2506.08837v3), 2025 | Sorgu sonucunu modele göstermeme, korumayı sistemin yapısına koyma (Bölüm 8.2) |
+| Beurer-Kellner ve ark., [Design Patterns for Securing LLM Agents against Prompt Injections](https://arxiv.org/html/2506.08837v3), 2025 | Sorgu sonucunu modele göstermeme, korumayı sistemin yapısına koyma, ayrı bir koruma modeli kullanmama (Bölüm 8.2) |
 | Pedro ve ark., [Prompt-to-SQL Injections in LLM-Integrated Web Applications: Risks and Defenses](https://syssec.dpss.inesc-id.pt/papers/pedro_icse25.pdf), ICSE 2025 | SQL'i kodla denetleme, yalnızca prompt yasağına güvenmeme (Bölüm 8.1, 8.2) |
-| Li ve ark., [InjecGuard: Benchmarking and Mitigating Over-defense in Prompt Injection Guardrail Models](https://arxiv.org/html/2410.22770v3), 2024 | Ayrı bir koruma modeli kullanmama (Bölüm 8.2) |
-| OWASP, [LLM Prompt Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html) | Yasaklı kelime listesi kullanmama, en az yetki ilkesi (Bölüm 8.2) |
 
 Bu kaynaklar yön verir. Bu sistemin doğruluğunu yalnızca kendi ölçümü gösterir (Bölüm 11).

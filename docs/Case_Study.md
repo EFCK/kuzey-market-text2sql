@@ -1,7 +1,7 @@
 # AI Engineer Case Study: Doğal Dille Veritabanı Sorgulama
 
 > **Bu dosya hakkında**
-> - Kaynak: `Case_Study.pdf` (6 sayfa). Metin PDF'teki ifadeyle aynıdır. Çelişki olursa PDF geçerlidir.
+> - Kaynak: [Case_Study.pdf](../CaseStudy/Case_Study.pdf) (6 sayfa). Metin PDF'teki ifadeyle aynıdır. Çelişki olursa PDF geçerlidir.
 > - PDF'te olmayan tek ek, maddelere atıf yapmak için konan kimliklerdir: `BR` (iş kuralı), `REQ` (zorunlu gereksinim), `BONUS` (bonus), `DEL` (teslimat), `CLI` (komut satırı arayüzü), `EVAL` (değerlendirme kriteri), `RULE` (süre ve kurallar). `V1`-`V7` kimlikleri PDF'in kendisindendir.
 > - `[s. N]` ilgili PDF sayfasını gösterir.
 

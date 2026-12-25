@@ -1,32 +1,15 @@
 # Tasarım notu: 200 tablo, kişisel veri ve Oracle
 
-Model SQL yazar, sonucu görmez. Bu aynı kalır. Bugün okuma yetkisini program sınırlar. Oracle'da bunu önce veritabanı yapar, kod ikinci kilit olur.
+Güvenlik ve yetkilendirme için rol sistemi getirirdim, kimin hangi verilere erişebileceğini kontrol ederdim. Hassas verileri içeren tabloları herkese açmazdım.
 
-**1. Güvenlik**
+Gerçek veri olduğu için injection saldırılarını kontrol edecek ayrı bir model çalıştırırdım. Bu model yanılabileceği için asıl kilit veritabanının kendi yetkisi olurdu. Program yalnızca onaylı view'larda READ hakkı olan ayrı bir Oracle hesabı kullanırdı. Bu yaklaşımda aynı soru iki kişide farklı cevap verebileceği için hangi kapsamın kullanıldığını yazdırırdım.
 
-- **Karar:** Program, yalnızca onaylı view'larda `READ` hakkı olan ayrı bir hesap kullanır. `SELECT` hakkı verilmez, çünkü `SELECT … FOR UPDATE` satır kilitler. Resource Manager uzun sorguyu iptal eder.
-- **Bedel:** Her yeni view veritabanı ekibini bekler. Resource Manager ve VPD, Standard Edition 2'de yoktur.
-- **Risk:** Hata metni veri taşıyabilir. Bu yüzden modele yalnızca sabit hata metinleri gider.
+200 tablonun hepsinin SQL yazan modele verilmesi modelin context window'unda çok yer kaplayacağı ve maliyeti artıracağı için kullanılması gereken tabloları seçecek ayrı bir model kurardım ve bu modelin başarısı için ayrıyeten testler yapardım.
 
-**2. Yetkilendirme**
+Onay mekanizmasında verileri görebilen ve kararında kullanabilecek local bir LLM kullanırdım. Şu anki Opus'un verilere erişimi yok, bu yüzden sadece schema ve tanımlar üzerinden yorum yapabiliyor. Local LLM verileri görüp gelen SQL sorgusunu daha iyi değerlendirebilirdi. Buradaki risk, verideki gömülü bir talimatın bu modeli kandırmasıdır. Bu yüzden model yalnızca onaylar ya da sabit bir nedenle geri gönderirdi. Böylece veri buluta da gitmezdi.
 
-- **Karar:** Sorgu, soruyu soran kişinin yetkisiyle çalışır. Oracle VPD her sorguya satır koşulu ekler. Kişisel sütunlar view'lara girmez.
-- **Bedel:** Aynı soru iki kişide farklı sayı verebilir. Cevap kapsamını yazar.
-- **Risk:** Zararsız sütunlar birleşince kişisel veri verebilir. Bugün ad ve alan adı 450 adresin 306'sını verir, bu yüzden aynı sorguda okunamaz.
+SQL lehçesi değişeceği için view'ları, kuralları ve örnekleri Oracle için yeniden yazardım. Oracle boş metni NULL saydığı için bazı sorgular hata vermeden yanlış sonuç verebilir. Bu yüzden referans sorularımı Oracle'da da çalıştırıp sonuçları karşılaştırırdım.
 
-**3. Şema boyutu**
+Maliyeti düşürmek için SQL yazmada uzmanlaşmış yerel ajanlar çalıştırılabilir. Bu durumda çağrı ücretinin yerini donanım ve bakım maliyeti alacağı için geçişten önce doğruluğu aynı sorularla ölçerdim.
 
-- **Karar:** Kod her soruda, kişinin yetkili olduğu view'lardan ilgili olanları seçer. 6 view'ın açıklaması 1.700 karakterdir, 200 tablo yaklaşık 56.000 eder.
-- **Risk:** Yanlış view seçimi yeni bir hata türüdür ve ayrıca ölçülür.
-
-**4. SQL lehçesi**
-
-- **Karar:** View'lar, kurallar ve örnekler Oracle için yeniden yazılır (`LIMIT` yerine `FETCH FIRST`). SQL önce boş bir şemada `DBMS_SQL.PARSE` ile denetlenir. Kod ondan önce tek `SELECT` kuralını uygular, çünkü `PARSE` bir DDL komutunu hemen çalıştırır.
-- **Bedel:** Boş şema gerçek şemayla aynı tutulmalıdır.
-
-**5. Maliyet**
-
-- **Karar:** Sık sorulan sorular onaylı SQL ile cevaplanır. Diğerlerinde tek ajan çalışır. Oylama yalnızca yanlış cevabın pahalı olduğu sorularda açılır, çünkü 48 soruda ikisi de 48/48 aldı ve oylama iki kat pahalıydı (0,012 ve 0,006 dolar).
-- **Risk:** Soru yanlış onaylı SQL ile eşleşebilir. Cevap kullanılan tanımı yazar.
-
-**Taşımadan önce:** Hukuk ekibi, sorudaki kişisel bilginin buluta gitmesini onaylamazsa model şirket içinde çalışır.
+Gerçek veride sorgu sayısı artacağı için semantic olarak benzer şeyleri isteyen sorgular bulup modele soru ve SQL çifti olarak verirdim. Yanlış bir örnek hatayı çoğaltacağı için yalnızca onaylanmış ve kişisel veri içermeyen çiftleri kullanırdım.

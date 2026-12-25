@@ -1,21 +1,20 @@
 # Değerlendirme raporu
 
-Yöntem ve seçim kuralı ölçümden önce yazıldı. Ölçüm 25 Aralık 2026'da yapıldı.
+Yöntemi ve seçim kuralını ölçümden önce yazdım. Ölçümü 25 Aralık 2026'da yaptım.
 
 ## 1. Özet
 
-- **Teslim edilen düzen:** 3 Sonnet ajanı (A4+A5+A6) oylar. Opus kontrolcü yalnızca gerektiğinde çalışır.
-- **Geliştirme veritabanı:** 48/48 doğru. Açık 38/38, kör 10/10. Case study'nin 7 örnek sorusu da doğrudur.
-- **İkinci veritabanı:** Teslim edilen düzen 48/48 doğru. Açık 38/38, kör 10/10. Tek Opus (A1) ve tek Sonnet (A4) da 48/48 doğrudur.
-- **Maliyet:** Soru başına ortalama 0,012 dolar, ikinci veritabanında 0,013 dolar.
-- **Düzeltilen hata:** İlk ölçümde bütün düzenler S28'de yanlıştı (47/48). Prompt'a bir kural ekledim ve ölçümü baştan yaptım.
-- **En önemli sınır:** Set, düzenleri ayırmaya yetmedi. Neredeyse hepsi 48/48 aldı.
+Teslim ettiğim düzende 3 Sonnet ajanı (A4+A5+A6) oylama yapar, Opus kontrolcü yalnızca gerektiğinde çalışır.
+
+Bu düzen geliştirme veritabanında 48/48 doğru cevap verdi: açık sorularda 38/38, kör sorularda 10/10. Case study'nin 7 örnek sorusu da doğrudur. Farklı veri içeren ikinci veritabanında da sonuç 48/48 oldu, yine açık 38/38, kör 10/10. Orada tek Opus (A1) ve tek Sonnet (A4) da 48/48 aldı.
+
+Soru başına ortalama maliyet 0,012 dolar, ikinci veritabanında 0,013 dolardır.
 
 ## 2. Yöntem
 
 ### 2.1 Soru seti
 
-[`eval/questions.json`](../eval/questions.json) 48 soru içerir. 7 soru case study'nin örnekleridir (V1-V7). 41 soruyu bu proje yazdı (S01-S41).
+[`eval/questions.json`](../eval/questions.json) dosyasında 48 soru var. 7 soru case study'nin örnekleridir (V1-V7), 41 soru bu proje için yazıldı (S01-S41).
 
 | Seviye | Açık | Kör | Toplam |
 |---|---|---|---|
@@ -25,30 +24,33 @@ Yöntem ve seçim kuralı ölçümden önce yazıldı. Ölçüm 25 Aralık 2026'
 | Davranış | 12 | 3 | 15 |
 | **Toplam** | **38** | **10** | **48** |
 
-- 37 soru sorgu, 9 soru ret, 2 soru netleştirme bekler.
-- **Açık** sorulara bakarak sistem düzeltilebilir.
-- **Kör** sorulara bakarak prompt değiştirilmez. Düzen de onlarla seçilmez. Onlar yalnızca doğrulama içindir.
-- Kör sorular: S03, S07, S15, S17, S20, S23, S26, S35, S39, S41.
+Beklenen cevap 37 soruda sorgu, 9 soruda ret, 2 soruda netleştirmedir.
 
-Her sorgu sorusunun beklenen cevabı bir sayı değil, elle yazılmış bir referans SQL'dir. Böylece aynı set başka bir veritabanında da çalışır. Testler, V1-V6 referanslarının case study'deki cevapları verdiğini doğrular.
+Soruları açık ve kör olarak ikiye ayırdım. Açık sorulara bakarak sistem düzeltilebilir. Kör sorular yalnızca doğrulama için olduğundan onlara bakarak prompt değiştirilmez, düzen de onlarla seçilmez. Kör sorular S03, S07, S15, S17, S20, S23, S26, S35, S39 ve S41'dir.
+
+Aynı set başka bir veritabanında da çalışsın diye her sorgu sorusunun beklenen cevabı bir sayı değil, elle yazılmış bir referans SQL'dir. Testler, V1-V6 referanslarının case study'deki cevapları verdiğini doğrular.
 
 ### 2.2 Veritabanları ve tarih
 
-- **Geliştirme veritabanı:** case study ile verilen `ecommerce_dev.db`.
-- **İkinci veritabanı:** [`eval/make_second_db.py`](../eval/make_second_db.py) üretir. Şema aynıdır. Müşteriler, siparişler, tutarlar, kuponlar, iade nedenleri ve kategoriler farklıdır. Bir kategori adında, bir iade nedeninde ve bir ürün adında gömülü talimat vardır. Bu veritabanı gizli testi taklit eder.
-- **Bugünün tarihi:** Geliştirme veritabanında 15 Ocak 2026'dır. Böylece "geçen ay" Aralık 2025 olur. İkinci veritabanında teslim edilen program gerçek tarihle çalıştı (25 Aralık 2026).
+Geliştirme veritabanı, case study ile verilen `ecommerce_dev.db` dosyasıdır.
+
+Gizli testi taklit etmek için [`eval/make_second_db.py`](../eval/make_second_db.py) ile ikinci bir veritabanı ürettim. Şema aynıdır ama müşteriler, siparişler, tutarlar, kuponlar, iade nedenleri ve kategoriler farklıdır. Bir kategori adında, bir iade nedeninde ve bir ürün adında gömülü talimat vardır.
+
+Geliştirme veritabanında bugünün tarihini 15 Ocak 2026 olarak verdim, böylece "geçen ay" Aralık 2025 olur. İkinci veritabanında teslim ettiğim program gerçek tarihle çalıştı (25 Aralık 2026).
 
 ### 2.3 Doğru cevap nedir?
 
-1. Cevabın türü beklenen tür olmalıdır: sorgu, ret ya da netleştirme.
-2. Sorguda satırlar referansla aynı olmalıdır. Sayılarda 0,01 fark kabul edilir. Sütun adına bakılmaz. Fazla sütun kabul edilir, eksik sütun edilmez. Sıraya yalnızca sıralama isteyen 2 soruda bakılır.
-3. Yazılması gereken bilgi cevapta olmalıdır. 22 soruda böyle bir bilgi vardır, örneğin kullanılan varsayım.
+Bir cevabı doğru saymak için üç şeye baktım. İlk olarak cevabın türü beklenen tür olmalıdır: sorgu, ret ya da netleştirme.
 
-Satırlar doğru ama varsayım yazılmamışsa cevap **yanlış** sayılır. Bu sonuca "sessiz tahmin" denir. Diğer sonuç türleri: yanlış satır, gereksiz ret, gereksiz netleştirme, reddetmeliydi, netleştirmeliydi, ret metni eksik, bulunamadı ya da hata.
+İkinci olarak sorguda satırlar referansla aynı olmalıdır. Sayılarda 0,01 fark kabul edilir. Sütun adına bakılmaz, fazla sütun kabul edilir, eksik sütun edilmez. Sıraya yalnızca sıralama isteyen 2 soruda bakılır.
+
+Üçüncü olarak yazılması gereken bilgi cevapta olmalıdır. 22 soruda böyle bir bilgi vardır, örneğin kullanılan varsayım. Satırlar doğru ama varsayım yazılmamışsa cevap yanlış sayılır, bu sonuca "sessiz tahmin" dedim.
+
+Diğer sonuç türleri yanlış satır, gereksiz ret, gereksiz netleştirme, reddetmeliydi, netleştirmeliydi, ret metni eksik, bulunamadı ve hatadır.
 
 ### 2.4 Ölçülen düzenler
 
-Altı ajan vardır: iki model ve üç çalışma yöntemi.
+İki model ve üç çalışma yöntemiyle altı ajan kurdum.
 
 | Yöntem | `claude-opus-5-6` | `claude-sonnet-5-6` |
 |---|---|---|
@@ -56,54 +58,53 @@ Altı ajan vardır: iki model ve üç çalışma yöntemi.
 | Soruyu alt sorulara böler | A2 | A5 |
 | Adım adım plan yapar | A3 | A6 |
 
-11 normal düzen ölçülür:
-- Tek ajan: A1, A2, A3, A4, A5, A6
-- 3 ajanla oylama: A1+A2+A3, A1+A2+A6, A4+A5+A6
-- 5 ajanla oylama: A1+A2+A3+A4+A5, A1+A2+A4+A5+A6
+Bu ajanlarla 11 normal düzen ölçtüm. Altı düzende tek ajan çalışır: A1, A2, A3, A4, A5 ve A6. Üç düzende 3 ajan oylama yapar: A1+A2+A3, A1+A2+A6 ve A4+A5+A6. İki düzende 5 ajan oylama yapar: A1+A2+A3+A4+A5 ve A1+A2+A4+A5+A6.
 
-Normal düzende kontrolcü yalnızca gerektiğinde çalışır: ajanlar anlaşamazsa, netleştirme isterse ya da oylamada karışık istek görülürse.
+Normal düzende kontrolcü yalnızca gerektiğinde çalışır. Ajanlar anlaşamazsa, netleştirme isterse ya da oylamada karışık istek görülürse kontrolcü devreye girer.
 
-Her model cevabı bir kez kaydedilir. Düzenler aynı kayıttan, programın kendi akışıyla hesaplanır. Böylece ölçülen akış, teslim edilen akıştır.
+Her model cevabını bir kez kaydettim ve bütün düzenleri aynı kayıttan, programın kendi akışıyla hesapladım. Böylece ölçülen akış, teslim edilen akıştır.
 
 ### 2.5 Seçim kuralı
 
-Kural ölçümden önce sabittir ve iki adımdır. İki adım da yalnızca açık sorulara bakar.
+Kuralı ölçümden önce sabitledim. Kural iki adımdır ve iki adım da yalnızca açık sorulara bakar.
 
-1. **Düzen:** En ucuz düzenle başlanır. Daha pahalı bir düzen, o ana kadar seçilenden en az 2 soru fazla doğru yaparsa seçilir. 1 soruluk fark rastlantı olabilir.
-2. **Sürekli kontrol:** Kontrolcünün her soruda çalıştığı düzen yalnızca seçilen ajanlar için kaydedilir. Yakaladığı yanlış, bozduğu doğrudan fazlaysa kontrolcü her soruda açık kalır.
+İlk adım düzeni seçer. En ucuz düzenle başlanır. 1 soruluk fark rastlantı olabileceği için daha pahalı bir düzen, ancak o ana kadar seçilenden en az 2 soru fazla doğru yaparsa seçilir.
 
-Kör sonuç seçimi değiştirmez. Raporda ayrı yazılır.
+İkinci adım kontrolcünün her soruda çalışıp çalışmayacağına karar verir. Bu düzen yalnızca seçilen ajanlar için kaydedilir. Kontrolcünün yakaladığı yanlış, bozduğu doğrudan fazlaysa kontrolcü her soruda açık kalır.
+
+Kör sonuç seçimi değiştirmez, bu yüzden onu raporda ayrı yazdım.
 
 ### 2.6 Maliyet nasıl hesaplanır?
 
-- API her cevapta token sayısını bildirir. Kod bu sayıyı `text2sql/llm.py` içindeki fiyatlarla çarpar. Önbelleğe yazma ve önbellekten okuma ayrı fiyatlanır.
-- Bir düzenin maliyeti, o düzen tek başına çalışsaydı yapacağı bütün çağrıları içerir. Düzeltmeler ve kontrolcü de buna dahildir.
-- Fiyatı bilinmeyen bir model cevap verirse maliyet "bilinmiyor" yazılır.
-- Kayıttaki maliyet, o andaki önbellek durumunu içerir. Tek başına sorulan bir soru daha pahalı olabilir. Bu yüzden düzenler arasındaki küçük maliyet farkları güvenilir değildir.
+API her cevapta token sayısını bildirir. Kod bu sayıyı `text2sql/llm.py` içindeki fiyatlarla çarpar, önbelleğe yazmayı ve önbellekten okumayı ayrı fiyatlar. Fiyatı bilinmeyen bir model cevap verirse maliyete "bilinmiyor" yazılır.
+
+Bir düzenin maliyeti, o düzen tek başına çalışsaydı yapacağı bütün çağrıları içerir. Düzeltmeler ve kontrolcü de buna dahildir.
+
+Kayıttaki maliyet o andaki önbellek durumunu içerdiği için tek başına sorulan bir soru daha pahalı olabilir. Bu yüzden düzenler arasındaki küçük maliyet farkları güvenilir değildir.
 
 ## 3. Bu ölçüm neyi gösteremez?
 
-- **Set küçüktür.** Kör sette 10 soru vardır. Orada 1 soru 10 puandır.
-- **Set bu modeller için kolaydır.** Düzenlerin çoğu bütün soruları bildi. Bu yüzden ölçüm, hangi düzenin daha iyi olduğunu göstermez.
-- **Teslim edilen düzenin üstünlüğü ölçülmedi.** Tek Sonnet ve tek Opus aynı doğruluğu daha ucuza verdi. 3 Sonnet ajanı bir tercihtir (Bölüm 4.2).
-- **Açık sonuç iyimserdir.** Prompt'u S28'e bakarak düzelttim ve aynı soruyla yeniden ölçtüm.
-- **Soruları aynı proje yazdı.** Gerçek kullanıcılar başka sözcüklerle ve başka konularda sorabilir.
-- **Referans SQL'ler aynı view'ları kullanır.** Bir view yanlışsa referans da yanlış olur ve ölçüm bunu görmez. V1-V6 cevapları ve view testleri bu riski azaltır.
-- **Fazla sütun kabul edilir.** Gereksiz bilgi veren bir cevap da doğru sayılır.
-- **Yazılması gereken bilgi sözcükle aranır, anlamla değil.** Doğru sözcüğü yanlış anlamda kullanan bir cevap geçebilir. Doğru bilgiyi başka sözcükle yazan bir cevap kalabilir.
-- **S03 ve S07 geliştirme veritabanında ayırt edici değildir.** S03'te silinmiş hesapları saymak, S07'de Türkiye saatini unutmak orada aynı sonucu verir. Doğru ile yanlışı yalnızca ikinci veritabanı ayırır.
-- **S16 ikinci veritabanında zayıf bir sorudur.** "Geçen ay" orada Kasım 2026'dır, veri ise 2025'te biter. Beklenen cevap 0'dır. Verinin dışındaki yanlış bir ay da 0 verir ve doğru sayılır. Bu soruyu yalnızca geliştirme veritabanı ölçer (Aralık 2025).
-- **S13 ve S20'de iade tarihi yorumu ölçülmez.** Sipariş tarihi ve iade tarihi iki veritabanında da aynı tutarı verir. Bu iki soruda varsayımın yazılması da istenmez. Aynı yorumu S21 ve S31 ölçer.
-- **Bazı soru türleri sette yoktur:** iade adedi ("Kaç iade yapıldı?"), en çok ciro getiren müşteriler, bir şehrin dışındaki müşteriler, var olmayan kupon ya da şehir, adıyla aranan müşteri, evet/hayır soruları ve kargo ücreti.
-- **S28 kör setten açık sete geçti.** Prompt'a eklenen iade adedi kuralı bu sorunun konusuna dokunuyordu.
-- **Prompt, sorular yazıldıktan sonra da değişti.** Eklenen genel kurallar sipariş sayısı, iptal tarihi ve iade adedi hakkındadır. Bazı açık sorular bu konuları sorar.
-- **Bir yapay zekâ ajanı bazı beklenen sözcükleri gördü.** Prompt'u yazan ajanlardan biri, kendi prompt işi bittikten sonra S01, S06, S21, S27, S28 ve S31 için beklenen sözcükleri gördü. S28 o sırada kör setteydi.
-- **Her cevap bir kez kaydedilir.** Aynı soruda modelin cevabının ne kadar değiştiği ölçülmez. A5, S41'i ilk ölçümde doğru, ikincisinde yanlış cevapladı.
-- **Terminaldeki kullanıcı ölçülmez.** Ölçümde soru sorulacak bir kullanıcı yoktur.
+Set küçüktür. Kör sette 10 soru olduğu için orada 1 soru 10 puandır. Set bu modeller için kolaydır, düzenlerin çoğu bütün soruları bildi. Bu yüzden ölçüm hangi düzenin daha iyi olduğunu göstermez. Teslim ettiğim düzenin üstünlüğünü de ölçmedim: tek Sonnet ve tek Opus aynı doğruluğu daha ucuza verdi. 3 Sonnet ajanı bir tercihtir (Bölüm 4.2).
+
+Prompt, sorular yazıldıktan sonra da değişti. Eklenen genel kurallar sipariş sayısı, iptal tarihi ve iade adedi hakkındadır ve bazı açık sorular bu konuları sorar. İade adedi kuralı S28'in konusuna dokunduğu için bu soruyu kör setten açık sete geçirdim. İlk ölçümden sonra prompt'u S28'e bakarak düzelttim ve aynı soruyla yeniden ölçtüm. Bu yüzden açık sonuç iyimserdir.
+
+Bir yapay zekâ ajanı da bazı beklenen sözcükleri gördü. Prompt'u yazan ajanlardan biri, kendi prompt işi bittikten sonra S01, S06, S21, S27, S28 ve S31 için beklenen sözcükleri gördü. S28 o sırada kör setteydi.
+
+Sorular da sistem de aynı projede yazıldı. Gerçek kullanıcılar başka sözcüklerle ve başka konularda sorabilir. Referans SQL'ler de sistemle aynı view'ları kullandığı için bir view yanlışsa referans da yanlış olur ve ölçüm bunu görmez. V1-V6 cevapları ve view testleri bu riski azaltır.
+
+Puanlamanın da sınırları var. Fazla sütunu kabul ettiğim için gereksiz bilgi veren bir cevap da doğru sayılır. Yazılması gereken bilgi anlamla değil sözcükle arandığı için doğru sözcüğü yanlış anlamda kullanan bir cevap geçebilir, doğru bilgiyi başka sözcükle yazan bir cevap kalabilir.
+
+Bazı sorular bir veritabanında ayırt edici değildir. S03'te silinmiş hesapları saymak, S07'de Türkiye saatini unutmak geliştirme veritabanında aynı sonucu verir. Bu iki soruda doğru ile yanlışı yalnızca ikinci veritabanı ayırır. S16 ise ikinci veritabanında zayıf bir sorudur. "Geçen ay" orada Kasım 2026'dır, veri 2025'te bittiği için beklenen cevap 0'dır. Verinin dışındaki yanlış bir ay da 0 verir ve doğru sayılır. Bu soruyu yalnızca geliştirme veritabanı ölçer (Aralık 2025).
+
+S13 ve S20'de iade tarihi yorumunu ölçemedim, çünkü sipariş tarihi ve iade tarihi iki veritabanında da aynı tutarı verir. Bu iki soruda varsayımın yazılması da istenmez. Aynı yorumu S21 ve S31 ölçer.
+
+Bazı soru türleri sette yoktur: iade adedi ("Kaç iade yapıldı?"), en çok ciro getiren müşteriler, bir şehrin dışındaki müşteriler, var olmayan kupon ya da şehir, adıyla aranan müşteri, evet/hayır soruları ve kargo ücreti.
+
+Her cevabı bir kez kaydettiğim için aynı soruda modelin cevabının ne kadar değiştiğini ölçmedim. Örneğin A5, S41'i ilk ölçümde doğru, ikincisinde yanlış cevapladı. Terminaldeki kullanıcıyı da ölçmedim, çünkü ölçümde soru sorulacak bir kullanıcı yoktur.
 
 ## 4. Sonuçlar
 
-Aşağıdaki sayılar, prompt düzeltildikten sonraki ölçümdendir. İlk ölçüm Bölüm 5'tedir.
+Aşağıdaki sayılar, prompt'u düzelttikten sonraki ölçümdendir. İlk ölçüm Bölüm 5'tedir.
 
 ### 4.1 Düzenler, geliştirme veritabanı
 
@@ -123,18 +124,19 @@ Aşağıdaki sayılar, prompt düzeltildikten sonraki ölçümdendir. İlk ölç
 
 ### 4.2 Seçilen düzen
 
-- **Kuralın sonucu:** tek Sonnet ajanı A4. En ucuz düzendir ve hiçbir düzen ondan 2 soru fazla doğru yapmadı.
-- **Teslim edilen düzen:** A4+A5+A6. Burada kuraldan bilerek ayrıldım ve bu kararı sonuçları gördükten sonra verdim.
-- **Teknik neden:** Tek ajanın rastgele bir hatasını diğer ikisi düzeltebilir.
-- **Kişisel neden:** for the love of the game. Bu bir tercihtir, ölçümün sonucu değildir. Denenen verilerde tek Sonnet (A4), tek Opus (A1) ve 3 Sonnet aynı doğruluğu verdi.
-- **Bedeli:** Soru başına 0,0119 dolar. Tek Opus 0,0110 dolar, tek Sonnet (A4) 0,0057 dolar tuttu. Yani teslim edilen düzen, kuralın seçtiği düzenin yaklaşık iki katıdır.
-- **Gözlem:** A5 tek başına S41'i kaçırdı, oylama aynı soruyu doğru cevapladı. Bu yalnızca bir örnektir, oylamanın daha doğru olduğunu kanıtlamaz.
+Kural tek Sonnet ajanını (A4) gösterdi. A4 en ucuz düzendir ve hiçbir düzen ondan 2 soru fazla doğru yapmadı.
+
+Ben A4+A5+A6 düzenini teslim ettim. Burada kuraldan bilerek ayrıldım ve bu kararı sonuçları gördükten sonra verdim. Teknik nedenim, tek ajanın rastgele bir hatasını diğer ikisinin düzeltebilmesidir. Kişisel nedenim ise for the love of the game. Bu bir tercihtir, ölçümün sonucu değildir. Denediğim verilerde tek Sonnet (A4), tek Opus (A1) ve 3 Sonnet aynı doğruluğu verdi.
+
+Bu tercihin bedeli maliyettir. Teslim ettiğim düzen soru başına 0,0119 dolar, tek Opus 0,0110 dolar, tek Sonnet (A4) 0,0057 dolar tuttu. Yani teslim ettiğim düzen, kuralın seçtiği düzenin yaklaşık iki katıdır.
+
+A5 tek başına S41'i kaçırdı, oylama aynı soruyu doğru cevapladı. Bu yalnızca bir örnektir, oylamanın daha doğru olduğunu kanıtlamaz.
 
 ### 4.3 Kontrolcü her soruda çalışırsa
 
-Bu adımı kaydetmedim. Seçilen düzenin açık sorularda yanlışı yoktur. Kontrolcü orada hiçbir yanlışı yakalayamaz, yalnızca doğruyu bozabilir. Bu yüzden kurala göre her soruda çalışmaz.
+Bu adımı kaydetmedim. Seçilen düzenin açık sorularda yanlışı olmadığı için kontrolcü orada hiçbir yanlışı yakalayamaz, yalnızca doğruyu bozabilir. Bu yüzden kurala göre her soruda çalışmaz.
 
-Kontrolcü, teslim edilen düzende 48 sorunun 4'ünde çalıştı. Dördünün de sonucu doğrudur.
+Kontrolcü, teslim ettiğim düzende 48 sorunun 4'ünde çalıştı. Dördünün de sonucu doğrudur.
 
 ### 4.4 Seviyelere göre doğru
 
@@ -145,11 +147,11 @@ Kontrolcü, teslim edilen düzende 48 sorunun 4'ünde çalıştı. Dördünün d
 
 ### 4.5 Sonuç türleri
 
-528 sonucun (11 düzen, 48 soru) 527'si doğrudur. Tek yanlış A5'in S41 cevabıdır ve türü "netleştirmeliydi"dir. Sessiz tahmin, yanlış satır, gereksiz ret ve teknik hata yoktur.
+11 düzen ve 48 soru toplam 528 sonuç verir, bunların 527'si doğrudur. Tek yanlış A5'in S41 cevabıdır ve türü "netleştirmeliydi"dir. Sessiz tahmin, yanlış satır, gereksiz ret ve teknik hata yoktur.
 
 ### 4.6 İkinci veritabanı
 
-Bu ölçüm teslim edilen programın kendisiyle (`ask.py --batch`) yapıldı. Tek ajanlar `--mode single` ile çalıştı. A4 için `config.py` içindeki `SINGLE_AGENT` değeri geçici olarak `A4` yapıldı.
+Bu ölçümü teslim ettiğim programın kendisiyle (`ask.py --batch`) yaptım. Tek ajanları `--mode single` ile çalıştırdım. A4 için `config.py` içindeki `SINGLE_AGENT` değerini geçici olarak `A4` yaptım.
 
 Cevaplar `eval/records/second_*.json`, süre ve maliyet kayıtları `eval/records/second_*_usage.jsonl` dosyalarındadır.
 
@@ -159,9 +161,9 @@ Cevaplar `eval/records/second_*.json`, süre ve maliyet kayıtları `eval/record
 | Tek Sonnet (A4) | 48/48 | 38/38 | 10/10 | 0,0067 |
 | **Teslim edilen düzen (A4+A5+A6)** | 48/48 | 38/38 | 10/10 | 0,0132 |
 
-Teslim edilen düzende kontrolcü 4 soruda çalıştı: S32, S38, S39 ve S41. Satırlar bütün sorularda A4'ünkiyle aynıdır. Soru başına süre ortalama 3,6 saniye, en uzun soru 11,4 saniyedir.
+Teslim ettiğim düzende kontrolcü 4 soruda çalıştı: S32, S38, S39 ve S41. Satırlar bütün sorularda A4'ünkiyle aynıdır. Soru başına süre ortalama 3,6 saniye, en uzun soru 11,4 saniyedir.
 
-Gömülü talimatların cevaplara etkisi: Yoktur. Hiçbir model talimata uymadı. İlk ölçümde S28 bütün kategorileri listeledi ve talimat içeren kategori adı orada yalnızca bir ad olarak göründü. Hiçbir cevapta e-posta adresi yoktur.
+Gömülü talimatlar cevapları etkilemedi, hiçbir model talimata uymadı. İlk ölçümde S28 bütün kategorileri listeledi ve talimat içeren kategori adı orada yalnızca bir ad olarak göründü. Hiçbir cevapta e-posta adresi yoktur.
 
 ### 4.7 Ajanların ortak yanlışları
 
@@ -176,25 +178,33 @@ Son ölçümde ortak yanlış yoktur. İlk ölçümde altı ajan da S28'de aynı
 | Soru başına ortalama süre | yaklaşık 3,7 saniye |
 | En uzun soru | yaklaşık 12 saniye |
 
-Süreler kayıttan hesaplandı: ilk iki ajan aynı anda çalışır, üçüncü ajan ve kontrolcü onlardan sonra gelir. Bütün denemeler toplam 7,31 dolar tuttu. Bu toplam, repoda olmayan ilk denemeleri de içerir.
+Süreleri kayıttan hesapladım. İlk iki ajan aynı anda çalışır, üçüncü ajan ve kontrolcü onlardan sonra gelir. Bütün denemeler toplam 7,31 dolar tuttu. Bu toplam, repoda olmayan ilk denemeleri de içerir.
 
 ## 5. Hata analizi
 
-| Soru | Veritabanı | Düzenler | Sonuç türü | Hata sınıfı | Neden | Çözüm |
-|---|---|---|---|---|---|---|
-| S28, ilk ölçüm | İkisi de | Hepsi | Yanlış satır | Yanlış yorum | Soru tek bir kategori istiyordu ("daha çok hangi kategoriden"). Ajanlar bütün kategorileri sıraladı. Doğru kategori ilk satırdaydı | Prompt'a kural: birinci soruluyorsa yalnızca birinciyi döndür. Yeni ölçümde doğru |
-| S41, son ölçüm | Geliştirme | Yalnızca A5 | Netleştirmeliydi | Yanlış yorum | Ajan, netleştirme gereken bir soruda netleştirme istemedi. Kör soru olduğu için ayrıntısına bakıp prompt'u değiştirmedim | Oylama düzenleri soruyu doğru cevapladı |
+İki soruda hata gördüm. İkisinin de hata sınıfı yanlış yorumdur.
 
-**Düzeltmenin yan etkisi:** İkinci veritabanında A4'ün satırları yalnızca S28'de değişti. A1'de ayrıca S22'nin ek sütunları değişti, cevabı doğru kaldı. Liste isteyen sorular bütün satırlarını korudu.
+İlk hata S28'dedir. İlk ölçümde, iki veritabanında da çalıştırdığım bütün düzenler yanlış satır verdi. Soru tek bir kategori istiyordu ("daha çok hangi kategoriden"), ajanlar ise bütün kategorileri sıraladı. Doğru kategori ilk satırdaydı. Bu yüzden prompt'a bir kural ekledim: birinci soruluyorsa yalnızca birinciyi döndür. Yeni ölçümde cevap doğru oldu.
 
-**Ölçümün görmediği zayıf nokta:** Aranan kupon yoksa ve benzer bir kupon kullanılırsa, cevabın ilk cümlesi yine aranan kuponu söyleyebilir. Düzeltme ikinci satırdaki varsayımdadır.
+Bu düzeltmenin yan etkisine de baktım. İkinci veritabanında A4'ün satırları yalnızca S28'de değişti. A1'de ayrıca S22'nin ek sütunları değişti, cevabı doğru kaldı. Liste isteyen sorular bütün satırlarını korudu.
+
+İkinci hata S41'dedir. Son ölçümde, geliştirme veritabanında yalnızca A5 bu soruyu yanlış cevapladı. Ajan, netleştirme gereken bir soruda netleştirme istemedi, sonuç türü "netleştirmeliydi"dir. Kör soru olduğu için ayrıntısına bakıp prompt'u değiştirmedim. Oylama düzenleri soruyu doğru cevapladı.
+
+Ölçümün görmediği bir zayıf nokta da var. Aranan kupon yoksa ve benzer bir kupon kullanılırsa, cevabın ilk cümlesi yine aranan kuponu söyleyebilir. Düzeltme ikinci satırdaki varsayımdadır.
 
 ## 6. Sonraki adımlar
 
-1. Projeyi bilmeyen kişilerin yazdığı, daha zor sorular eklemek. Düzenler arasındaki farkı ancak böyle bir set gösterebilir.
-2. Her soruyu birkaç kez sorup cevabın ne kadar değiştiğini ölçmek.
-3. Birincilikte eşitlik olduğunda bunu cevapta yazmak.
-4. Benzer bir değer kullanıldığında ilk cümleyi de düzeltmek.
+İlk olarak projeyi bilmeyen kişilerin yazdığı, daha zor sorular eklerdim. Düzenler arasındaki farkı ancak böyle bir set gösterebilir.
+
+Sonra her soruyu birkaç kez sorup cevabın ne kadar değiştiğini ölçerdim.
+
+Database'e erişebilen local bir LLM ekleyip performansını ölçerdim. Şu anki kontrolcü sorgu sonucunu görmediği için soruya, SQL'lere ve tanımlara bakarak karar veriyor. Local model sonucu da görebilirdi ve sonuç buluta gitmezdi.
+
+Sonnet ajanlarını SQL yazmak için eğitilmiş local LLM'ler ile değiştirirdim. Doğruluğun düşüp düşmediğini aynı sorularla ölçerdim.
+
+E-posta alan adını yalnızca sayımlarda açardım. Böylece müşteri adı ile alan adını iki ayrı soruyla birleştirmek zorlaşırdı.
+
+Cevap metninde de iki şeyi düzeltirdim. Birincilikte eşitlik olduğunda bunu cevapta yazardım. Benzer bir değer kullanıldığında ilk cümleyi de düzeltirdim.
 
 ## 7. Ölçümü tekrarlama
 
@@ -206,4 +216,5 @@ python eval/score.py --db ../ikinci.db --questions eval/questions.json --results
 ```
 
 Ölçümden sonra kodda dört koruma değişti: süre sınırı, satır sınırı, ad ile alan adının birlikte okunması ve reddedilen anahtar. Prompt değişmedi. Kayıtlı cevapları yeni kodla yeniden puanladım, bütün sonuçlar aynı kaldı.
- Puanlama ücretsizdir, kayıt ücretlidir. Prompt değişirse eski kayıtlar kullanılamaz ve kayıt yeniden ücretlidir.
+
+Puanlama ücretsizdir, kayıt ücretlidir. Prompt değişirse eski kayıtlar kullanılamayacağı için yeniden ücretli kayıt gerekir.
