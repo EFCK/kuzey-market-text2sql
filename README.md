@@ -204,7 +204,7 @@ Varsayılan `vote` düzeninde kod, ajanların sonuçlarını karşılaştırır 
 1. Kod, SQL'i önce boş bir veritabanında derler. Asıl tabloları okuyan, değişiklik yapan ya da birden çok komut içeren SQL burada durur.
 2. Dosya salt okuma açılır ve `query_only` açıktır.
 3. SQLite yalnızca izinli sütunları ve fonksiyonları kullandırır.
-4. Bir sorgu 5 saniyede durdurulur. Sonuç en fazla 1000 satır ve yaklaşık 10 MB olabilir.
+4. Bir sorgu 10 saniyede durdurulur. Sonuç en fazla 10.000 satır ve yaklaşık 10 MB olabilir. Sonuç kesilirse cevap bunu yazar.
 5. Müşteri adı ile e-posta alan adı aynı sorguda okunamaz. Çoğu adres `ad.soyad@alan` biçimindedir, bu yüzden ikisi birlikte adresi verir.
 6. Kod, cevaptaki ve satırlardaki e-posta adreslerini gizler.
 
@@ -259,7 +259,7 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 **Çalıştırma**
 - Bir Anthropic API anahtarı ya da girişi gerekir. Yerel model desteği yoktur.
 - Süre sınırı her sorgu için ayrıdır. Bir sorunun toplam süresi sınırlı değildir.
-- Süre sınırı, tek bir SQLite adımını ortasında durduramaz. Bu yüzden bir adımın işleyebileceği metin 100 bin baytla sınırlıdır. Bilerek yavaş yazılmış altı sorgu denendi, en uzunu 5,6 saniyede durdu.
+- Süre sınırı, tek bir SQLite adımını ortasında durduramaz. Bu yüzden bir adımın işleyebileceği metin 100 bin baytla sınırlıdır. Bilerek yavaş yazılmış altı sorgu denendi, en uzunu 11 saniyede durdu.
 - Hesapta kredi yoksa API bunu HTTP 400 ile bildirebilir. O durumda toplu çalıştırma durmaz, bütün sorular cevapsız kalır. Neden ekrana yazılır.
 - `vote` düzeninde Ctrl-C, çalışan çağrıların bitmesini bekler.
 
@@ -284,7 +284,7 @@ Case study'nin açık bıraktığı yerlerde sistem şu yorumu kullanır ve ceva
 - Tam yazımı bulunamayan bir kupon, şehir, kategori ya da iade nedeni için benzer tek değer kullanılabilir. Cevap kullanılan değeri yazar. Tek istisna: modelin yazdığı kısa bir kök başka bir kayıtlı değerin tam adıysa bu not yazılmaz.
 - "En çok hangi…" sorularında yalnızca birinci yazılır. Birincilikte eşitlik varsa cevap bunu göstermeyebilir.
 - 0,005'ten küçük değerler cevap metninde 0 görünür. `rows` alanında tam değer kalır.
-- 1000 satırdan uzun iki sonucu oylama yalnızca ilk 1000 satırla karşılaştırır.
+- 10.000 satırdan uzun iki sonucu oylama yalnızca ilk 10.000 satırla karşılaştırır.
 - "Fark etmez" gibi serbest bir metin, netleştirme sorusuna verilmiş cevap sayılır. Ajanlar bu metinle yeniden çalışır.
 - Bütün ajanlar aynı yanlışı yaparsa oylama bunu yakalamaz.
 

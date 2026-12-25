@@ -205,5 +205,5 @@ python eval/make_second_db.py --source CaseStudy/ecommerce_dev.db --out ../ikinc
 python eval/score.py --db ../ikinci.db --questions eval/questions.json --results eval/records/second_vote.json --today 2026-12-25
 ```
 
-Ölçümden sonra kodda üç koruma değişti: süre sınırı, ad ile alan adının birlikte okunması ve reddedilen anahtar. Prompt değişmedi. Kayıtlı cevapları yeni kodla yeniden puanladım, bütün sonuçlar aynı kaldı.
+Ölçümden sonra kodda dört koruma değişti: süre sınırı, satır sınırı, ad ile alan adının birlikte okunması ve reddedilen anahtar. Prompt değişmedi. Kayıtlı cevapları yeni kodla yeniden puanladım, bütün sonuçlar aynı kaldı.
  Puanlama ücretsizdir, kayıt ücretlidir. Prompt değişirse eski kayıtlar kullanılamaz ve kayıt yeniden ücretlidir.

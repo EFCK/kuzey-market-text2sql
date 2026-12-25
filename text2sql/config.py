@@ -6,8 +6,8 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Limits:
     question_chars: int = 1000      # sorunun en fazla uzunluğu
-    timeout_s: float = 5.0          # bir sorgunun en fazla süresi
-    max_rows: int = 1000            # bir sorgudan alınan en fazla satır
+    timeout_s: float = 10.0         # bir sorgunun en fazla süresi
+    max_rows: int = 10_000          # bir sorgudan alınan en fazla satır
     result_chars: int = 10_000_000  # bir sonucun toplam uzunluğu, yaklaşık 10 MB
     sqlite_length: int = 100_000    # SQLite'ın üretebileceği en uzun metin (bayt)
     like_length: int = 200          # LIKE ile aranan en uzun kalıp (bayt)

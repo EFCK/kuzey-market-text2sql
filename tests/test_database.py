@@ -123,6 +123,13 @@ def test_exact_row_limit_is_not_truncated(db_copy):
     assert len(r.rows) == 10 and not r.truncated
 
 
+def test_limits_cover_the_largest_table(dev_db):
+    """Satır sınırı, verilen veritabanındaki en büyük tablonun tamamını almaya yeter."""
+    result = execute(open_readonly(dev_db), "SELECT order_item_id FROM order_items")
+    assert (len(result.rows), result.truncated) == (5020, False)
+    assert (LIMITS.timeout_s, LIMITS.max_rows) == (10, 10_000)
+
+
 def test_huge_result_is_stopped(db_copy):
     """Her satır tek başına metin sınırına uyar, toplamı uymaz. Hata metni sabittir, çünkü modele gider."""
     sql = "SELECT uzun FROM orders, (SELECT group_concat(status) AS uzun FROM orders)"
@@ -130,9 +137,9 @@ def test_huge_result_is_stopped(db_copy):
         execute(open_readonly(db_copy), sql)
 
 
-def test_normal_thousand_rows_fit_the_size_limit(db_copy):
+def test_normal_rows_at_the_row_limit_fit_the_size_limit(db_copy):
     sql = "SELECT o.order_id, o.order_ts, o.status, c.full_name, c.city, p.name " \
           "FROM orders o JOIN customers c USING (customer_id), products p"
     result = execute(open_readonly(db_copy), sql)
     assert len(result.rows) == LIMITS.max_rows and result.truncated
-    assert sum(len(str(value)) for row in result.rows for value in row) * 50 < LIMITS.result_chars
+    assert sum(len(str(value)) for row in result.rows for value in row) * 5 < LIMITS.result_chars

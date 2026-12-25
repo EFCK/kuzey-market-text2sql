@@ -322,10 +322,10 @@ Güvenlik prompt'a bağlı değildir. Model her şeyi yanlış yapsa bile aşağ
 | Authorizer: **yalnızca izinli fonksiyonlar** çalışır (toplama, metin, tarih, sıralama) | `load_extension`, `randomblob`, `zeroblob`, `hex` ve benzerleri |
 | Authorizer: `sqlite_*` ve `pragma_*` tabloları okunamaz | Sistem tablolarına erişim |
 | Tek ifade kuralı | `SELECT 1; DELETE …` |
-| Süre sınırı: 5 saniye. Her 100 SQLite adımında denetlenir | Uzun süren sorgu |
+| Süre sınırı: 10 saniye. Her 100 SQLite adımında denetlenir | Uzun süren sorgu |
 | Metin boyutu sınırı: 100 bin bayt, `LIKE` kalıbı 200 bayt | Süre sınırının yakalayamadığı yavaş metin işlemleri |
 | Statik kontrol: `full_name` ya da `name_key` ile `email_domain` aynı sorguda okunamaz | Adresin ad ve alan adından yeniden kurulması |
-| Satır sınırı: 1000 | Çok fazla satır. Kesildiği cevapta yazılır |
+| Satır sınırı: 10.000 | Çok fazla satır. Kesildiği cevapta yazılır |
 | Sonuç boyutu sınırı: 10 milyon karakter (yaklaşık 10 MB). Satırlar tek tek okunur | Az satırlı ama dev sonuçların belleği doldurması |
 | Son cevap ve satırlarda e-posta kalıbı taraması | Kalan sızıntı riski. Bulunursa maskelenir |
 
@@ -345,7 +345,7 @@ Kalan riskler: Bir müşterinin kendine ait alan adı (`aliveli.com` gibi) onu t
 
 Oylamada her ajanın SQL'i aynı katmanlardan geçer.
 
-Süre sınırı SQLite'ın `progress_handler` özelliğiyle uygulanır. Bu yöntem tek bir SQLite adımını ortasında durduramaz. İlk sınırlarla (1 milyon bayt, 1000 adım) bilerek yavaş yazılmış bir sorgu 123 saniye çalıştı. Sınırlar bu yüzden küçültüldü. Denenen altı yavaş sorgunun en uzunu artık 5,6 saniyede durur. Tam kesin bir süre sınırı ayrı bir süreç gerektirir. Bu, README'de bilinen eksik olarak yazılır.
+Süre sınırı SQLite'ın `progress_handler` özelliğiyle uygulanır. Bu yöntem tek bir SQLite adımını ortasında durduramaz. İlk sınırlarla (1 milyon bayt, 1000 adım) bilerek yavaş yazılmış bir sorgu 123 saniye çalıştı. Sınırlar bu yüzden küçültüldü. Denenen altı yavaş sorgunun en uzunu artık 11 saniyede durur. Tam kesin bir süre sınırı ayrı bir süreç gerektirir. Bu, README'de bilinen eksik olarak yazılır.
 
 **İzinli liste denendi:** 9 geçerli sorgu çalıştı: V3, V4, V5, iç içe `WITH` ve sıralama fonksiyonları bunlara dahildir. 21 saldırı denemesinin 20'si engellendi. Geçen tek deneme `COUNT(*) FROM json_each('[1]')` ifadesidir. Veritabanından hiçbir şey okumaz, yalnızca kendi yazdığı listeyi sayar.
 
@@ -563,7 +563,7 @@ Tasarım 24 Aralık 2026'da kesinleşti.
 2. Dönemlik net ciroda sipariş tarihi esas alınır (Bölüm 6).
 3. "Bugün" ve "geçen ay" için gerçek bugünün tarihi esas alınır. Son sipariş tarihi yalnızca kullanıcı onu söylerse kullanılır (Bölüm 6).
 4. View'lar geçici view olarak değil, sorgunun başına eklenen `WITH` bölümü olarak uygulanır (Bölüm 5).
-5. Sınırlar: 5 saniye, 1000 satır, 10 milyon karakter, ajan başına 2 düzeltme (Bölüm 4 ve 8).
+5. Sınırlar: 10 saniye, 10.000 satır, 10 milyon karakter, ajan başına 2 düzeltme (Bölüm 4 ve 8).
 6. Prompt'ta 8-10 sabit örnek bulunur (Bölüm 6).
 7. Kontrolcü oylamadan sonra, çoğunluk yoksa ya da ajanlar netleştirme isterse çalışır. Ölçüm gerektirirse her soruda çalışır (Bölüm 7 ve 11).
 8. Daha pahalı düzen ancak en az 2 soru daha fazla doğru yaparsa seçilir (Bölüm 11).

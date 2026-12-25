@@ -7,6 +7,7 @@ import time
 import pytest
 from fakes import agent_answer
 
+from text2sql.config import LIMITS
 from text2sql.agent import Candidate
 from text2sql.database import QueryResult
 from text2sql.pipeline import fallback_decision, needs_more_agents
@@ -94,7 +95,7 @@ def shuffled(rows, seed=1):
 
 def wide_rows():
     rng = random.Random(7)
-    return [[rng.randint(0, 1) for _ in range(12)] for _ in range(1000)]
+    return [[rng.randint(0, 1) for _ in range(12)] for _ in range(LIMITS.max_rows)]
 
 
 def one_hot(size):
@@ -107,9 +108,9 @@ TWICE = [row[:-1] + [row[-2]] for row in one_hot(14)]  # son iki sütun aynı, t
 
 
 @pytest.mark.parametrize("a,b,same", [
-    ([[number, f"Ad {number % 7}", number * 1.5] for number in range(1000)], None, True),
-    ([["Aynı", 1.0, 5]] * 1000, None, True),
-    ([[0] * 40] * 1000, None, True),
+    ([[number, f"Ad {number % 7}", number * 1.5] for number in range(LIMITS.max_rows)], None, True),
+    ([["Aynı", 1.0, 5]] * LIMITS.max_rows, None, True),
+    ([[0] * 40] * LIMITS.max_rows, None, True),
     (wide_rows(), None, True),
     (wide_rows(), BROKEN_WIDE, False),
     (one_hot(14), None, True),
