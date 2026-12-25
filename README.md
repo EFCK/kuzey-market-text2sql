@@ -105,7 +105,7 @@ python web.py --db CaseStudy/ecommerce_dev.db
 Komut, sayfanın adresini yazar (genellikle `http://127.0.0.1:7860`). `--port` ile başka bir port seçilebilir. Sayfa yalnızca bu bilgisayardan açılır.
 
 - Birden çok sohbet açılabilir ve aralarında geçiş yapılabilir.
-- Boş sohbette 5 örnek soru görünür. Tıklanan soru kutuya yazılır, ama gönderilmez. Çünkü her soru ücretlidir.
+- Boş sohbette 5 temel ve 3 zor örnek soru görünür. Tıklanan soru kutuya yazılır, ama gönderilmez. Çünkü her soru ücretlidir.
 - Önce cevap ve varsayımlar görünür. SQL kapalı bir bölümdedir, süre ve tahmini maliyet onun başlığında yazar.
 - Sistem netleştirme sorusu sorarsa sonraki mesaj onun cevabı sayılır.
 

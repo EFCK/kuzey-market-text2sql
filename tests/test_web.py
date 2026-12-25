@@ -208,7 +208,7 @@ def test_clear_button_deletes_only_the_open_chat(make_deps):
 
 
 def test_example_fills_the_box_and_asks_nothing():
-    assert len(web.EXAMPLES) == 5
+    assert len(set(web.EXAMPLES)) == 8
     assert web.fill_box(type("Olay", (), {"value": {"text": web.EXAMPLES[2]}})) == web.EXAMPLES[2]
 
 

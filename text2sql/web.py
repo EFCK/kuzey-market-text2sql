@@ -29,6 +29,10 @@ EXAMPLES = [
     "2025 yılında aylara göre ciro nasıl dağıldı?",
     "En çok iade edilen kategori hangisi?",
     "Hiç sipariş vermemiş kaç müşterimiz var?",
+    # Zor sorular. İlk ikisi ölçüm setindedir (S22 ve S25), üçüncüsü değildir.
+    "2025'te ciro hangi ayda bir önceki aya göre TL olarak en sert düştü?",
+    "2025'te satılan adede göre iade edilen adet yüzdesi en yüksek 3 kategori hangisi? Yüzdeleri de yaz.",
+    "Temmuz ayında en çok satılan üründen ne kadar net ciro elde edildi?",
 ]
 NEW_CHAT = "Yeni sohbet"
 WAITING = "Cevap hazırlanıyor…"
